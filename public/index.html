@@ -222,13 +222,15 @@
               </div>
               <label class="check">
                 <input name="smtpSecure" type="checkbox" />
-                <span>Use TLS (usually port 465)</span>
+                <span>Implicit TLS (port 465; leave off for STARTTLS on 587/2525)</span>
               </label>
               <label id="settings-smtp-clear" class="check" hidden>
                 <input name="clearSmtpPass" type="checkbox" />
                 <span>Remove saved SMTP password</span>
               </label>
               <p class="help">
+                Gmail: <strong>smtp.gmail.com</strong>, port 587 with implicit TLS off (or 465 with it
+                on). Use a 16-character Google App Password and match From to Username.<br />
                 Mailtrap Sandbox: <strong>sandbox.smtp.mailtrap.io</strong>, port 2525 or 587 (TLS off) or
                 465 (TLS on). It captures mail and does not deliver. Mailtrap Live Sending:
                 <strong>live.smtp.mailtrap.io</strong>, port 587, TLS off, username

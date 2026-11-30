@@ -218,6 +218,11 @@ account, and the From address must be the same Gmail address.
    You can also use **Test email** on an alert. Gmail's From address must match
    the authenticated account.
 
+**Do not check “Implicit TLS” on port 587.** Gmail's port 587 uses STARTTLS;
+turn the checkbox off. Only port 465 uses implicit TLS and should have it on.
+Checking it on 587 produces an OpenSSL “wrong version number” error. The app
+also blocks saving that combination.
+
 **Current Gmail caveat:** app passwords still work for eligible personal accounts
 with 2FA, but Google recommends OAuth and this app uses password-based SMTP.
 App passwords are unavailable with Advanced Protection, security-key-only 2FA,

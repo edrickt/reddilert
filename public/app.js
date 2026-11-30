@@ -984,13 +984,29 @@ async function saveSettings(event) {
 
   els.settingsError.hidden = true;
   els.settingsStatus.textContent = '';
+
+  const form = readSettingsForm();
+  const smtpPort = Number(form.smtpPort);
+  if (form.emailDriver === 'smtp') {
+    if (form.smtpSecure && [587, 2525].includes(smtpPort)) {
+      els.settingsError.textContent = `Port ${smtpPort} uses STARTTLS. Turn off Implicit TLS, or use port 465 with it on.`;
+      els.settingsError.hidden = false;
+      return;
+    }
+    if (!form.smtpSecure && smtpPort === 465) {
+      els.settingsError.textContent = 'Port 465 uses implicit TLS. Turn on Implicit TLS, or use port 587.';
+      els.settingsError.hidden = false;
+      return;
+    }
+  }
+
   els.settingsSave.disabled = true;
   els.settingsSave.textContent = 'Saving…';
 
   try {
     const result = await api('/api/settings', {
       method: 'PUT',
-      body: readSettingsForm(),
+      body: form,
     });
     ui.settings = result.settings;
     fillSettingsForm(result.settings);
@@ -1026,6 +1042,17 @@ async function saveSettings(event) {
   }
 }
 
+function describeEmailError(message) {
+  if (/wrong version number|tls_validate_record_header|ssl routines/i.test(message)) {
+    const port = settingsField('smtpPort')?.value.trim() || '587';
+    return `TLS mode mismatch on port ${port}. Port 587 and 2525 use STARTTLS: leave Implicit TLS off. Port 465 uses it on. For Gmail, use port 587 with Implicit TLS off.`;
+  }
+  if (/535|invalid login|username and password not accepted|authentication failed/i.test(message)) {
+    return 'The mail server rejected the login. For Gmail, use a 16-character Google App Password (not your normal password), and keep From the same as Username.';
+  }
+  return message;
+}
+
 async function testSettingsEmail() {
   if (ui.settingsLocked) return;
   const to = settingsField('testEmail')?.value.trim() ?? '';
@@ -1050,8 +1077,10 @@ async function testSettingsEmail() {
         ? 'Console mode: test message printed to the server terminal.'
         : 'Test email sent.';
     els.settingsTestResult.className = 'settings-result';
+    els.settingsTestResult.title = '';
   } catch (error) {
-    els.settingsTestResult.textContent = error.message;
+    els.settingsTestResult.textContent = describeEmailError(error.message);
+    els.settingsTestResult.title = error.message;
     els.settingsTestResult.className = 'settings-result error';
   } finally {
     els.settingsTestEmail.disabled = ui.settingsLocked;
