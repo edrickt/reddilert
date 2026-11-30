@@ -6,6 +6,8 @@ One Node process (plus an optional menu bar/tray helper), SQLite storage, a
 small browser UI, and no bundler. Runs on your LAN at
 `http://<your-ip>:3000`.
 
+![Reddilert demo — adding a keyword alert for r/programming and checking it for new matches](docs/reddilert-demo.gif)
+
 ## What it does
 
 - Watches subreddits for keywords (case-insensitive substring match on the post
