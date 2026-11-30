@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
+import http from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
 import test from 'node:test';
-import { createApp } from '../src/app.js';
+import { createApp, isLoopbackAddress } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { openDb } from '../src/db.js';
+import { createSettingsService } from '../src/settings.js';
 
 const silentLog = { debug() {}, info() {}, warn() {}, error() {} };
 
@@ -37,10 +41,18 @@ async function startApp(t, envOverrides = {}, appOptions = {}) {
       };
     },
   };
-  const settingsService = appOptions.settingsService ?? {
-    get: () => ({ email: { smtpPassSet: false }, access: { appPasswordSet: false } }),
-    update: () => ({ settings: {}, warnings: [], changed: {}, restartRequired: false }),
-  };
+  const settingsService =
+    appOptions.settingsService ??
+    appOptions.settingsServiceFactory?.({
+      config,
+      db,
+      mailer,
+      logger: silentLog,
+    }) ?? {
+      get: () => ({ email: { smtpPassSet: false }, access: { appPasswordSet: false } }),
+      update: () => ({ settings: {}, warnings: [], changed: {}, restartRequired: false }),
+    };
+  const listenHost = appOptions.listenHost ?? '127.0.0.1';
   const app = createApp({
     config,
     db,
@@ -53,7 +65,7 @@ async function startApp(t, envOverrides = {}, appOptions = {}) {
 
   await new Promise((resolve, reject) => {
     app.server.once('error', reject);
-    app.server.listen(0, '127.0.0.1', resolve);
+    app.server.listen(0, listenHost, resolve);
   });
   const { port } = app.server.address();
   t.after(async () => {
@@ -83,6 +95,60 @@ async function request(baseUrl, path, { method = 'GET', body, headers = {} } = {
     }
   }
   return { status: response.status, headers: response.headers, body: payload };
+}
+
+function rawRequest(port, payload) {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect(port, '127.0.0.1');
+    let response = '';
+    socket.setEncoding('utf8');
+    socket.on('connect', () => socket.end(payload));
+    socket.on('data', (chunk) => {
+      response += chunk;
+    });
+    socket.on('close', () => resolve(response));
+    socket.on('error', reject);
+  });
+}
+
+function findNonInternalIPv4() {
+  for (const entries of Object.values(os.networkInterfaces())) {
+    for (const entry of entries ?? []) {
+      if ((entry.family === 'IPv4' || entry.family === 4) && !entry.internal) {
+        return entry.address;
+      }
+    }
+  }
+  return null;
+}
+
+function hostRequest(baseUrl, path, host, { method = 'GET', headers = {} } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      `${baseUrl}${path}`,
+      { method, headers: { ...headers, Host: host } },
+      (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => {
+          body += chunk;
+        });
+        res.on('end', () => {
+          let payload = null;
+          if (body) {
+            try {
+              payload = JSON.parse(body);
+            } catch {
+              payload = body;
+            }
+          }
+          resolve({ status: res.statusCode, headers: res.headers, body: payload });
+        });
+      },
+    );
+    req.on('error', reject);
+    req.end();
+  });
 }
 
 test('subscription CRUD, checks, test email, and matches', async (t) => {
@@ -203,9 +269,53 @@ test('optional password and API token protect the app', async (t) => {
   });
   assert.equal(bearer.status, 200);
 
+  const mutationAuth = `Basic ${Buffer.from('admin:hunter2').toString('base64')}`;
+  const created = await request(baseUrl, '/api/subscriptions', {
+    method: 'POST',
+    body: {
+      subreddit: 'programming',
+      keywords: 'rust',
+      email: 'me@example.com',
+      matchMode: 'any',
+    },
+    headers: { Authorization: mutationAuth },
+  });
+  assert.equal(created.status, 201);
+  const id = created.body.subscription.id;
+
+  const paused = await request(baseUrl, `/api/subscriptions/${id}`, {
+    method: 'PATCH',
+    body: { active: false },
+    headers: { Authorization: mutationAuth },
+  });
+  assert.equal(paused.status, 200);
+  assert.equal(paused.body.subscription.active, false);
+
+  const unauthorizedPatch = await request(baseUrl, `/api/subscriptions/${id}`, {
+    method: 'PATCH',
+    body: { active: true },
+  });
+  assert.equal(unauthorizedPatch.status, 401);
+
+  const unauthorizedDelete = await request(baseUrl, `/api/subscriptions/${id}`, {
+    method: 'DELETE',
+  });
+  assert.equal(unauthorizedDelete.status, 401);
+
+  const deleted = await request(baseUrl, `/api/subscriptions/${id}`, {
+    method: 'DELETE',
+    headers: { Authorization: 'Bearer api-secret' },
+  });
+  assert.equal(deleted.status, 204);
+
   const health = await request(baseUrl, '/healthz');
   assert.equal(health.status, 200);
   assert.equal(health.body.ok, true);
+
+  const foreignHost = await hostRequest(baseUrl, '/api/state', 'evil.example', {
+    headers: { Authorization: 'Bearer api-secret' },
+  });
+  assert.equal(foreignHost.status, 200);
 });
 
 test('serves the UI shell with security headers', async (t) => {
@@ -268,4 +378,271 @@ test('settings API reads masked config, saves updates, and sends test email', as
     body: { to: 'not-an-email' },
   });
   assert.equal(invalid.status, 400);
+});
+
+test('malformed request targets get a 400 without crashing the server', async (t) => {
+  const { baseUrl } = await startApp(t);
+  const { port } = new URL(baseUrl);
+
+  const raw = await rawRequest(port, 'GET //[ HTTP/1.1\r\nHost: x\r\n\r\n');
+  assert.match(raw, /^HTTP\/1\.1 400 /);
+  assert.match(raw, /"error":"Bad request\."/);
+
+  const health = await request(baseUrl, '/healthz');
+  assert.equal(health.status, 200);
+  assert.equal(health.body.ok, true);
+});
+
+test('isLoopbackAddress detects IPv4 and IPv6 loopback addresses', () => {
+  for (const address of ['127.0.0.1', '127.8.9.10', '::1', '::ffff:127.0.0.1']) {
+    assert.equal(isLoopbackAddress(address), true, address);
+  }
+  for (const address of ['10.0.0.5', '::ffff:10.0.0.5', undefined]) {
+    assert.equal(isLoopbackAddress(address), false, String(address));
+  }
+});
+
+test('rejects cross-site state-changing API requests', async (t) => {
+  const { baseUrl, mailer, checks } = await startApp(t);
+
+  const created = await request(baseUrl, '/api/subscriptions', {
+    method: 'POST',
+    body: {
+      subreddit: 'programming',
+      keywords: 'rust',
+      email: 'me@example.com',
+      matchMode: 'any',
+    },
+  });
+  assert.equal(created.status, 201);
+  const id = created.body.subscription.id;
+
+  const evilCheck = await request(baseUrl, `/api/subscriptions/${id}/check`, {
+    method: 'POST',
+    headers: { Origin: 'http://evil.example' },
+  });
+  assert.equal(evilCheck.status, 403);
+  assert.deepEqual(checks, []);
+
+  const crossSiteCheck = await request(baseUrl, `/api/subscriptions/${id}/check`, {
+    method: 'POST',
+    headers: { 'Sec-Fetch-Site': 'cross-site' },
+  });
+  assert.equal(crossSiteCheck.status, 403);
+  assert.deepEqual(checks, []);
+
+  const sameOriginCheck = await request(baseUrl, `/api/subscriptions/${id}/check`, {
+    method: 'POST',
+    headers: { Origin: baseUrl },
+  });
+  assert.equal(sameOriginCheck.status, 200);
+  assert.deepEqual(checks, [id]);
+
+  const evilSettings = await request(baseUrl, '/api/settings/test-email', {
+    method: 'POST',
+    body: { to: 'settings@example.com' },
+    headers: { Origin: 'http://evil.example' },
+  });
+  assert.equal(evilSettings.status, 403);
+  assert.equal(mailer.tests.length, 0);
+});
+
+test('throttles test email sends per app', async (t) => {
+  const { baseUrl, mailer } = await startApp(t);
+
+  const created = await request(baseUrl, '/api/subscriptions', {
+    method: 'POST',
+    body: {
+      subreddit: 'programming',
+      keywords: 'rust',
+      email: 'me@example.com',
+      matchMode: 'any',
+    },
+  });
+  assert.equal(created.status, 201);
+  const id = created.body.subscription.id;
+
+  const missing = await request(baseUrl, '/api/subscriptions/99999/test-email', {
+    method: 'POST',
+  });
+  assert.equal(missing.status, 404);
+  assert.equal(mailer.tests.length, 0);
+
+  const invalid = await request(baseUrl, '/api/settings/test-email', {
+    method: 'POST',
+    body: { to: 'not-an-email' },
+  });
+  assert.equal(invalid.status, 400);
+  assert.equal(mailer.tests.length, 0);
+
+  const first = await request(baseUrl, '/api/settings/test-email', {
+    method: 'POST',
+    body: { to: 'first@example.com' },
+  });
+  assert.equal(first.status, 200);
+  assert.equal(mailer.tests.length, 1);
+  assert.equal(mailer.tests[0].to, 'first@example.com');
+
+  const second = await request(baseUrl, '/api/settings/test-email', {
+    method: 'POST',
+    body: { to: 'second@example.com' },
+  });
+  assert.equal(second.status, 429);
+  assert.equal(typeof second.body.error, 'string');
+  assert.equal(mailer.tests.length, 1);
+
+  const subscriptionSend = await request(baseUrl, `/api/subscriptions/${id}/test-email`, {
+    method: 'POST',
+  });
+  assert.equal(subscriptionSend.status, 429);
+  assert.equal(mailer.tests.length, 1);
+});
+
+test('unauthenticated access is loopback-only', async (t) => {
+  const { baseUrl } = await startApp(t, {}, { listenHost: '0.0.0.0' });
+  const { port } = new URL(baseUrl);
+
+  const loopback = await request(baseUrl, '/api/state');
+  assert.equal(loopback.status, 200);
+
+  const address = findNonInternalIPv4();
+  if (!address) {
+    t.diagnostic('No non-internal IPv4 address found; skipping non-loopback assertion.');
+    return;
+  }
+
+  const remote = await request(`http://${address}:${port}`, '/api/state');
+  assert.equal(remote.status, 401);
+});
+
+test('rejects invalid Host headers when no credentials are configured', async (t) => {
+  const { baseUrl } = await startApp(t, { BASE_URL: 'http://reddilert.internal:3000' });
+  const { port } = new URL(baseUrl);
+
+  for (const host of ['evil.example', 'null', '[']) {
+    const api = await hostRequest(baseUrl, '/api/state', host);
+    assert.equal(api.status, 403, host);
+    assert.deepEqual(api.body, { error: 'Invalid Host header.' });
+
+    const health = await hostRequest(baseUrl, '/healthz', host);
+    assert.equal(health.status, 403, host);
+  }
+
+  const shell = await hostRequest(baseUrl, '/', 'evil.example');
+  assert.equal(shell.status, 403);
+
+  for (const host of [
+    `localhost:${port}`,
+    `127.0.0.1:${port}`,
+    `[::1]:${port}`,
+    `reddilert.internal:${port}`,
+  ]) {
+    const response = await hostRequest(baseUrl, '/api/state', host);
+    assert.equal(response.status, 200, host);
+  }
+});
+
+test('settings update persists through the real settings service', async (t) => {
+  const replacements = { mailer: 0, fetcher: 0 };
+  const { baseUrl, db } = await startApp(t, {}, {
+    settingsServiceFactory: ({ config, db: settingsDb, mailer, logger }) =>
+      createSettingsService({
+        config,
+        db: settingsDb,
+        mailer: {
+          ...mailer,
+          replace() {
+            replacements.mailer += 1;
+          },
+        },
+        fetcher: {
+          replace() {
+            replacements.fetcher += 1;
+          },
+        },
+        logger,
+        bootHost: config.host,
+        bootPort: config.port,
+      }),
+  });
+
+  const current = await request(baseUrl, '/api/settings');
+  assert.equal(current.status, 200);
+  const settings = current.body.settings;
+  const updatedFrom =
+    settings.email.from === 'Reddilert <updated@example.com>'
+      ? 'Reddilert <updated2@example.com>'
+      : 'Reddilert <updated@example.com>';
+
+  const payload = {
+    host: settings.server.host,
+    port: String(settings.server.port),
+    baseUrl: settings.server.baseUrl,
+    emailDriver: settings.email.driver,
+    emailFrom: updatedFrom,
+    smtpHost: settings.email.smtpHost,
+    smtpPort: String(settings.email.smtpPort),
+    smtpSecure: settings.email.smtpSecure,
+    smtpUser: settings.email.smtpUser,
+    smtpPass: '',
+    clearSmtpPass: false,
+    redditSource: settings.reddit.source,
+    redditClientId: settings.reddit.clientId,
+    redditClientSecret: '',
+    clearRedditClientSecret: false,
+    redditUserAgent: settings.reddit.userAgent,
+    redditFixtureDir: settings.reddit.fixtureDir,
+    redditMinIntervalMs: settings.reddit.minIntervalMs ?? '',
+    pollTickSeconds: '20',
+    subscriptionIntervalSeconds: String(settings.poll.intervalSeconds),
+    pollMaxGapSeconds: String(settings.poll.maxGapSeconds),
+    maxEmailsPerTick: String(settings.poll.maxEmailsPerTick),
+    appPassword: '',
+    clearAppPassword: false,
+    apiToken: '',
+    clearApiToken: false,
+  };
+
+  const saved = await request(baseUrl, '/api/settings', { method: 'PUT', body: payload });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.settings.poll.tickSeconds, 20);
+  assert.deepEqual(saved.body.warnings, []);
+  assert.equal(replacements.mailer, 1);
+
+  const stored = db.getSetting('app');
+  assert.ok(stored);
+  assert.equal(JSON.parse(stored.value).poll.tickSeconds, 20);
+
+  const after = await request(baseUrl, '/api/settings');
+  assert.equal(after.status, 200);
+  assert.equal(after.body.settings.poll.tickSeconds, 20);
+  assert.equal(after.body.settings.email.from, updatedFrom);
+});
+
+test('API rejects wrong content types, malformed JSON, and unknown routes', async (t) => {
+  const { baseUrl } = await startApp(t);
+
+  const wrongType = await request(baseUrl, '/api/subscriptions', {
+    method: 'POST',
+    body: {
+      subreddit: 'programming',
+      keywords: 'rust',
+      email: 'me@example.com',
+      matchMode: 'any',
+    },
+    headers: { 'Content-Type': 'text/plain' },
+  });
+  assert.equal(wrongType.status, 415);
+
+  const malformed = await fetch(`${baseUrl}/api/subscriptions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{"subreddit":',
+  });
+  assert.equal(malformed.status, 400);
+  assert.match((await malformed.json()).error, /not valid JSON/);
+
+  const unknown = await request(baseUrl, '/api/nope');
+  assert.equal(unknown.status, 404);
+  assert.equal(unknown.body.error, 'Not found.');
 });

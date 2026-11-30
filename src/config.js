@@ -122,6 +122,18 @@ export function assertValidConfig(config) {
   if (config.email.driver === 'smtp' && !config.email.smtpHost) {
     throw new Error('EMAIL_DRIVER=smtp requires SMTP_HOST.');
   }
+  if (config.email.driver === 'smtp') {
+    if (config.email.smtpSecure && [587, 2525].includes(config.email.smtpPort)) {
+      throw new Error(
+        `SMTP_SECURE=true uses implicit TLS, but port ${config.email.smtpPort} requires STARTTLS (SMTP_SECURE=false). Use port 465 for implicit TLS.`,
+      );
+    }
+    if (!config.email.smtpSecure && config.email.smtpPort === 465) {
+      throw new Error(
+        'SMTP port 465 uses implicit TLS and requires SMTP_SECURE=true; use SMTP_SECURE=false with STARTTLS on port 587 or 2525.',
+      );
+    }
+  }
 
   if (!REDDIT_SOURCES.has(config.reddit.source)) {
     throw new Error('REDDIT_SOURCE must be auto, oauth, public, arctic, or fixture.');

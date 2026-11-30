@@ -105,7 +105,15 @@
         <div id="detail-empty" class="detail-empty">
           <h1 id="empty-title">Add alert</h1>
           <p id="empty-copy">Choose a subreddit and keywords.</p>
-          <button id="empty-create" class="button primary" type="button">Add alert</button>
+          <button
+            id="empty-create"
+            class="button primary"
+            type="button"
+            aria-expanded="false"
+            aria-controls="composer"
+          >
+            Add alert
+          </button>
         </div>
 
         <div id="detail-view" hidden>
@@ -237,16 +245,6 @@
                 <strong>api</strong>, API token as password. Verify the sending domain first.
               </p>
             </div>
-
-            <div class="settings-test">
-              <label class="field">
-                <span>Test recipient</span>
-                <input name="testEmail" type="email" placeholder="you@example.com" />
-              </label>
-              <button id="settings-test-email" class="button" type="button">Send test</button>
-            </div>
-            <p id="settings-test-result" class="settings-result" role="status" hidden></p>
-            <p class="help">Testing uses saved settings. Save changes first.</p>
           </section>
 
           <section class="settings-section">
@@ -381,6 +379,21 @@
             <p id="settings-error" class="form-error" role="alert" hidden></p>
           </div>
         </form>
+
+        <div class="settings-test">
+          <label class="field">
+            <span>Test recipient</span>
+            <input
+              id="settings-test-email-input"
+              name="testEmail"
+              type="email"
+              placeholder="you@example.com"
+            />
+          </label>
+          <button id="settings-test-email" class="button" type="button">Send test</button>
+        </div>
+        <p id="settings-test-result" class="settings-result" role="status" hidden></p>
+        <p class="help">Testing uses saved settings. Save changes first.</p>
       </div>
     </main>
 

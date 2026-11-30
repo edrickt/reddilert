@@ -250,3 +250,257 @@ test('invalid settings are rejected without being persisted', (t) => {
     /Set an app password before enabling an API token/,
   );
 });
+
+function persistSmtpSettings(service, overrides = {}) {
+  return service.update(
+    settingsInput({
+      emailDriver: 'smtp',
+      smtpHost: 'smtp.example.com',
+      smtpPass: 'first-secret',
+      ...overrides,
+    }),
+  );
+}
+
+test('changing the SMTP host requires re-entering the saved password', (t) => {
+  const { config, db, service } = makeHarness(t);
+  persistSmtpSettings(service);
+  const storedBefore = loadStoredSettings(db);
+
+  for (const smtpPass of ['', '   ']) {
+    assert.throws(
+      () =>
+        service.update(
+          settingsInput({
+            emailDriver: 'smtp',
+            smtpHost: 'smtp2.example.com',
+            smtpPass,
+          }),
+        ),
+      /Re-enter the SMTP password/,
+    );
+  }
+
+  assert.deepEqual(loadStoredSettings(db), storedBefore);
+  assert.equal(config.email.smtpHost, 'smtp.example.com');
+  assert.equal(config.email.smtpPass, 'first-secret');
+});
+
+test('changing the SMTP host without a saved password needs no password', (t) => {
+  const { config, db, service } = makeHarness(t);
+
+  const result = service.update(
+    settingsInput({
+      emailDriver: 'smtp',
+      smtpHost: 'smtp.example.com',
+      smtpPass: '',
+    }),
+  );
+
+  assert.equal(result.settings.email.smtpHost, 'smtp.example.com');
+  assert.equal(result.settings.email.smtpPassSet, false);
+  assert.equal(config.email.smtpPass, '');
+  assert.equal(loadStoredSettings(db).email.smtpPass, '');
+});
+
+test('keeping the SMTP host with a blank password keeps the saved password', (t) => {
+  const { config, db, service } = makeHarness(t);
+  persistSmtpSettings(service);
+
+  const result = service.update(
+    settingsInput({
+      emailDriver: 'smtp',
+      smtpHost: 'smtp.example.com',
+      smtpPass: '   ',
+    }),
+  );
+
+  assert.equal(result.settings.email.smtpPassSet, true);
+  assert.equal(config.email.smtpPass, 'first-secret');
+  assert.equal(loadStoredSettings(db).email.smtpPass, 'first-secret');
+});
+
+test('changing the SMTP host with a new password succeeds', (t) => {
+  const { config, db, service } = makeHarness(t);
+  persistSmtpSettings(service);
+
+  const result = service.update(
+    settingsInput({
+      emailDriver: 'smtp',
+      smtpHost: 'smtp2.example.com',
+      smtpPass: 'second-secret',
+    }),
+  );
+
+  assert.equal(result.settings.email.smtpHost, 'smtp2.example.com');
+  assert.equal(result.settings.email.smtpPassSet, true);
+  assert.equal(config.email.smtpHost, 'smtp2.example.com');
+  assert.equal(config.email.smtpPass, 'second-secret');
+  assert.equal(loadStoredSettings(db).email.smtpHost, 'smtp2.example.com');
+  assert.equal(loadStoredSettings(db).email.smtpPass, 'second-secret');
+});
+
+test('changing the SMTP host with clearSmtpPass clears the saved password', (t) => {
+  const { config, db, service } = makeHarness(t);
+  persistSmtpSettings(service);
+
+  const result = service.update(
+    settingsInput({
+      emailDriver: 'smtp',
+      smtpHost: 'smtp2.example.com',
+      clearSmtpPass: true,
+    }),
+  );
+
+  assert.equal(result.settings.email.smtpHost, 'smtp2.example.com');
+  assert.equal(result.settings.email.smtpPassSet, false);
+  assert.equal(config.email.smtpPass, '');
+  assert.equal(loadStoredSettings(db).email.smtpPass, '');
+});
+
+test('whitespace-only secrets are treated as absent', (t) => {
+  const { config, service } = makeHarness(t);
+
+  const empty = service.update(
+    settingsInput({
+      smtpPass: '   ',
+      redditClientSecret: '\t\n',
+      appPassword: '  ',
+      apiToken: '\t',
+    }),
+  );
+
+  assert.equal(empty.settings.email.smtpPassSet, false);
+  assert.equal(empty.settings.reddit.clientSecretSet, false);
+  assert.equal(empty.settings.access.appPasswordSet, false);
+  assert.equal(empty.settings.access.apiTokenSet, false);
+  assert.equal(config.email.smtpPass, '');
+  assert.equal(config.reddit.clientSecret, '');
+  assert.equal(config.appPassword, '');
+  assert.equal(config.apiToken, '');
+
+  persistSmtpSettings(service, {
+    redditSource: 'oauth',
+    redditClientId: 'client-id',
+    redditClientSecret: 'reddit-secret',
+    appPassword: 'app-secret',
+    apiToken: 'token-secret',
+  });
+
+  const kept = service.update(
+    settingsInput({
+      emailDriver: 'smtp',
+      smtpHost: 'smtp.example.com',
+      smtpPass: '   ',
+      redditSource: 'oauth',
+      redditClientId: 'client-id',
+      redditClientSecret: ' ',
+      appPassword: '\t',
+      apiToken: '  ',
+    }),
+  );
+
+  assert.equal(kept.settings.email.smtpPassSet, true);
+  assert.equal(kept.settings.reddit.clientSecretSet, true);
+  assert.equal(kept.settings.access.appPasswordSet, true);
+  assert.equal(kept.settings.access.apiTokenSet, true);
+  assert.equal(config.email.smtpPass, 'first-secret');
+  assert.equal(config.reddit.clientSecret, 'reddit-secret');
+  assert.equal(config.appPassword, 'app-secret');
+  assert.equal(config.apiToken, 'token-secret');
+});
+
+test('whitespace-only secrets do not conflict with clear flags', (t) => {
+  const { config, service } = makeHarness(t);
+  persistSmtpSettings(service, {
+    redditSource: 'oauth',
+    redditClientId: 'client-id',
+    redditClientSecret: 'reddit-secret',
+    appPassword: 'app-secret',
+    apiToken: 'token-secret',
+  });
+
+  const cleared = service.update(
+    settingsInput({
+      emailDriver: 'smtp',
+      smtpHost: 'smtp.example.com',
+      smtpPass: '   ',
+      clearSmtpPass: true,
+      redditClientSecret: '\t',
+      clearRedditClientSecret: true,
+      appPassword: '  ',
+      clearAppPassword: true,
+      apiToken: '\n',
+      clearApiToken: true,
+    }),
+  );
+
+  assert.equal(cleared.settings.email.smtpPassSet, false);
+  assert.equal(cleared.settings.reddit.clientSecretSet, false);
+  assert.equal(cleared.settings.access.appPasswordSet, false);
+  assert.equal(cleared.settings.access.apiTokenSet, false);
+  assert.equal(config.email.smtpPass, '');
+  assert.equal(config.reddit.clientSecret, '');
+  assert.equal(config.appPassword, '');
+  assert.equal(config.apiToken, '');
+});
+
+test('assertValidConfig enforces SMTP TLS and port combinations', () => {
+  const smtpConfig = (port, secure) =>
+    loadConfig({
+      DATABASE_PATH: ':memory:',
+      EMAIL_DRIVER: 'smtp',
+      SMTP_HOST: 'smtp.example.com',
+      SMTP_PORT: String(port),
+      SMTP_SECURE: String(secure),
+      REDDIT_USER_AGENT: 'test-agent',
+    });
+
+  assert.throws(() => assertValidConfig(smtpConfig(587, true)), /STARTTLS/);
+  assert.throws(() => assertValidConfig(smtpConfig(2525, true)), /implicit TLS/);
+  assert.throws(() => assertValidConfig(smtpConfig(465, false)), /implicit TLS/);
+  assert.doesNotThrow(() => assertValidConfig(smtpConfig(465, true)));
+  assert.doesNotThrow(() => assertValidConfig(smtpConfig(587, false)));
+});
+
+test('settings updates enforce SMTP TLS and port combinations', (t) => {
+  const { db, service } = makeHarness(t);
+
+  assert.throws(
+    () =>
+      service.update(
+        settingsInput({
+          emailDriver: 'smtp',
+          smtpHost: 'smtp.example.com',
+          smtpPort: '587',
+          smtpSecure: true,
+        }),
+      ),
+    /STARTTLS/,
+  );
+  assert.throws(
+    () =>
+      service.update(
+        settingsInput({
+          emailDriver: 'smtp',
+          smtpHost: 'smtp.example.com',
+          smtpPort: '465',
+          smtpSecure: false,
+        }),
+      ),
+    /implicit TLS/,
+  );
+  assert.equal(loadStoredSettings(db), null);
+
+  const result = service.update(
+    settingsInput({
+      emailDriver: 'smtp',
+      smtpHost: 'smtp.example.com',
+      smtpPort: '465',
+      smtpSecure: true,
+      smtpPass: 'smtp-secret',
+    }),
+  );
+  assert.equal(result.settings.email.smtpSecure, true);
+  assert.equal(result.settings.email.smtpPort, 465);
+});

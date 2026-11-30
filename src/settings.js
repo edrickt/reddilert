@@ -9,11 +9,6 @@ function cleanText(value, fallback = '') {
   return result.trim();
 }
 
-function cleanSecret(value, fallback = '') {
-  if (value === undefined || value === null) return fallback;
-  return String(value);
-}
-
 function parseInteger(value, name, { min, max, allowEmpty = false }) {
   if (allowEmpty && (value === undefined || value === null || String(value).trim() === '')) {
     return null;
@@ -47,14 +42,18 @@ function normalizeBaseUrl(value) {
   return text.replace(/\/+$/, '');
 }
 
+function secretSupplied(value) {
+  return value !== undefined && value !== null && String(value).trim() !== '';
+}
+
 function resolveSecret(value, clear, current, label) {
   if (clear) {
-    if (value !== undefined && value !== null && String(value) !== '') {
+    if (secretSupplied(value)) {
       throw new Error(`${label} cannot be set and removed at the same time.`);
     }
     return '';
   }
-  if (value !== undefined && value !== null && String(value) !== '') {
+  if (secretSupplied(value)) {
     return String(value);
   }
   return current ?? '';
@@ -206,6 +205,7 @@ export function createSettingsService({
     }
 
     const current = settingsFromConfig(config);
+    const clearSmtpPass = parseBoolean(input.clearSmtpPass, 'Clear SMTP password');
     const settings = {
       version: SETTINGS_VERSION,
       server: {
@@ -222,7 +222,7 @@ export function createSettingsService({
         smtpUser: cleanText(input.smtpUser, current.email.smtpUser),
         smtpPass: resolveSecret(
           input.smtpPass,
-          parseBoolean(input.clearSmtpPass, 'Clear SMTP password'),
+          clearSmtpPass,
           current.email.smtpPass,
           'SMTP password',
         ),
@@ -274,6 +274,15 @@ export function createSettingsService({
         ).trim(),
       },
     };
+
+    if (
+      settings.email.smtpHost !== current.email.smtpHost &&
+      Boolean(current.email.smtpPass) &&
+      !clearSmtpPass &&
+      !secretSupplied(input.smtpPass)
+    ) {
+      throw new Error('Re-enter the SMTP password when changing the SMTP host.');
+    }
 
     if (settings.access.apiToken && !settings.access.appPassword) {
       throw new Error(

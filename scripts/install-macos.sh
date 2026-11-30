@@ -61,6 +61,8 @@ ditto "$BUILD_APP" "$APP"
 echo "Creating log directory ${LOG_DIR}…"
 mkdir -p "$LOG_DIR"
 touch "$LOG_DIR/server.log" "$LOG_DIR/menubar.log" "$LOG_DIR/menubar.err.log"
+chmod 700 "$LOG_DIR"
+chmod 600 "$LOG_DIR/server.log" "$LOG_DIR/menubar.log" "$LOG_DIR/menubar.err.log"
 
 xml_escape() {
   local value="$1"
@@ -100,6 +102,8 @@ cat > "$PLIST" <<PLIST_EOF
   <string>Interactive</string>
   <key>AbandonProcessGroup</key>
   <false/>
+  <key>Umask</key>
+  <integer>63</integer>
   <key>StandardOutPath</key>
   <string>$LOG_DIR_XML/menubar.log</string>
   <key>StandardErrorPath</key>
@@ -108,6 +112,10 @@ cat > "$PLIST" <<PLIST_EOF
 </plist>
 PLIST_EOF
 chmod 644 "$PLIST"
+
+# Clear a disabled override left behind by System Settings or a previous
+# launchctl disable; otherwise a reinstall writes the plist but never starts it.
+launchctl enable "gui/$UID_NUM/$LABEL" >/dev/null 2>&1 || true
 
 if [[ "$START" -eq 1 ]]; then
   echo "Loading LaunchAgent…"

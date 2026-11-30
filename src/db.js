@@ -32,6 +32,15 @@ CREATE TABLE IF NOT EXISTS seen_posts (
 CREATE INDEX IF NOT EXISTS idx_seen_matches
   ON seen_posts (subscription_id, matched, created_utc DESC);
 
+CREATE INDEX IF NOT EXISTS idx_seen_alerted
+  ON seen_posts (subscription_id, alerted);
+
+CREATE INDEX IF NOT EXISTS idx_seen_created
+  ON seen_posts (created_utc);
+
+CREATE INDEX IF NOT EXISTS idx_seen_seen_at
+  ON seen_posts (seen_at);
+
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL,
@@ -94,8 +103,9 @@ function mapMatch(row) {
 }
 
 export function openDb(databasePath) {
-  if (databasePath !== ':memory:') {
-    fs.mkdirSync(path.dirname(path.resolve(databasePath)), { recursive: true });
+  const fileBacked = databasePath !== ':memory:';
+  if (fileBacked) {
+    fs.mkdirSync(path.dirname(path.resolve(databasePath)), { recursive: true, mode: 0o700 });
   }
 
   const db = new DatabaseSync(databasePath);
@@ -103,6 +113,17 @@ export function openDb(databasePath) {
   db.exec('PRAGMA foreign_keys = ON;');
   db.exec('PRAGMA busy_timeout = 5000;');
   db.exec(SCHEMA);
+
+  if (fileBacked) {
+    for (const suffix of ['', '-wal', '-shm']) {
+      try {
+        fs.chmodSync(`${databasePath}${suffix}`, 0o600);
+      } catch (error) {
+        if (suffix !== '' && error.code === 'ENOENT') continue;
+        throw error;
+      }
+    }
+  }
 
   const statements = {
     insertSubscription: db.prepare(`

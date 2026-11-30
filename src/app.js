@@ -1,6 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs/promises';
 import http from 'node:http';
+import { isIP } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { normalizeKeywords } from './match.js';
@@ -28,8 +29,21 @@ function safeEqual(left, right) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+export function isLoopbackAddress(address) {
+  if (typeof address !== 'string') return false;
+  const family = isIP(address);
+  if (family === 4) return address.startsWith('127.');
+  if (family === 6) {
+    const normalized = address.toLowerCase();
+    return normalized === '::1' || normalized.startsWith('::ffff:127.');
+  }
+  return false;
+}
+
 function isAuthorized(req, config) {
-  if (!config.appPassword && !config.apiToken) return true;
+  if (!config.appPassword && !config.apiToken) {
+    return isLoopbackAddress(req.socket?.remoteAddress);
+  }
   const header = req.headers.authorization ?? '';
   if (config.apiToken && header.startsWith('Bearer ')) {
     return safeEqual(header.slice(7).trim(), config.apiToken);
@@ -46,6 +60,66 @@ function isAuthorized(req, config) {
     return safeEqual(password, config.appPassword);
   }
   return false;
+}
+
+function validateRequestOrigin(req) {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return;
+  const fetchSite = req.headers['sec-fetch-site'];
+  if (fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+    throw new HttpError(403, 'Cross-site requests are not allowed.');
+  }
+  const origin = req.headers.origin;
+  if (origin === undefined) return;
+  let originHost;
+  try {
+    originHost = new URL(origin).host;
+  } catch {
+    throw new HttpError(403, 'Cross-site requests are not allowed.');
+  }
+  const requestHost = String(req.headers.host ?? '').toLowerCase();
+  if (!originHost || originHost.toLowerCase() !== requestHost) {
+    throw new HttpError(403, 'Cross-site requests are not allowed.');
+  }
+}
+
+function parseHostHeader(value) {
+  if (typeof value !== 'string') return null;
+  const header = value.trim();
+  if (!header) return null;
+  if (header === '::1') return '::1';
+  let match = /^\[([^\]]+)\](?::(\d+))?$/.exec(header);
+  if (match) {
+    if (!match[1].includes(':')) return null;
+  } else {
+    match = /^([^:]+)(?::(\d+))?$/.exec(header);
+    if (!match) return null;
+  }
+  if (match[2] !== undefined) {
+    const port = Number(match[2]);
+    if (port < 1 || port > 65535) return null;
+  }
+  return match[1].toLowerCase();
+}
+
+function baseUrlHostname(baseUrl) {
+  try {
+    const hostname = new URL(baseUrl).hostname.toLowerCase();
+    return hostname.startsWith('[') && hostname.endsWith(']')
+      ? hostname.slice(1, -1)
+      : hostname;
+  } catch {
+    return null;
+  }
+}
+
+function validateHostHeader(req, allowedHostname) {
+  const hostname = parseHostHeader(req.headers.host);
+  const allowed =
+    hostname === 'localhost' ||
+    hostname === '::1' ||
+    (isIP(hostname) === 4 && hostname.startsWith('127.')) ||
+    (allowedHostname !== null && hostname === allowedHostname);
+  if (!allowed) throw new HttpError(403, 'Invalid Host header.');
 }
 
 function sendJson(res, status, payload) {
@@ -142,6 +216,19 @@ async function servePublicFile(res, pathname) {
 }
 
 export function createApp({ config, db, poller, mailer, settingsService, logger, redditSource }) {
+  const TEST_EMAIL_COOLDOWN_MS = 5_000;
+  const noCredentials = !config.appPassword && !config.apiToken;
+  const allowedHostname = baseUrlHostname(config.baseUrl);
+  let lastTestEmailAt = 0;
+
+  function reserveTestEmailSlot() {
+    const now = Date.now();
+    if (now - lastTestEmailAt < TEST_EMAIL_COOLDOWN_MS) {
+      throw new HttpError(429, 'Wait a few seconds before sending another test email.');
+    }
+    lastTestEmailAt = now;
+  }
+
   async function handleApi(req, res, url) {
     const { pathname } = url;
 
@@ -181,6 +268,7 @@ export function createApp({ config, db, poller, mailer, settingsService, logger,
     if (pathname === '/api/settings/test-email' && req.method === 'POST') {
       const body = await readJson(req);
       const to = cleanEmail(body.to);
+      reserveTestEmailSlot();
       try {
         await mailer.sendTest({ to });
       } catch (error) {
@@ -268,6 +356,7 @@ export function createApp({ config, db, poller, mailer, settingsService, logger,
 
     if (action === 'test-email' && req.method === 'POST') {
       if (!subscription) throw new HttpError(404, 'Alert not found.');
+      reserveTestEmailSlot();
       try {
         await mailer.sendTest({ to: subscription.email, subscription });
       } catch (error) {
@@ -289,9 +378,25 @@ export function createApp({ config, db, poller, mailer, settingsService, logger,
       "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; img-src 'self' data:",
     );
 
-    const url = new URL(req.url ?? '/', 'http://localhost');
+    let url;
+    try {
+      url = new URL(req.url ?? '/', 'http://localhost');
+    } catch {
+      sendJson(res, 400, { error: 'Bad request.' });
+      return;
+    }
 
     try {
+      const authorized = isAuthorized(req, config);
+
+      if (noCredentials) {
+        if (!authorized) {
+          sendJson(res, 401, { error: 'Authentication required.' });
+          return;
+        }
+        validateHostHeader(req, allowedHostname);
+      }
+
       if (url.pathname === '/healthz') {
         sendJson(res, 200, { ok: true, uptime: Math.round(process.uptime()) });
         return;
@@ -302,13 +407,14 @@ export function createApp({ config, db, poller, mailer, settingsService, logger,
         return;
       }
 
-      if (!isAuthorized(req, config)) {
+      if (!authorized) {
         if (config.appPassword) res.setHeader('WWW-Authenticate', 'Basic realm="Reddilert"');
         sendJson(res, 401, { error: 'Authentication required.' });
         return;
       }
 
       if (url.pathname.startsWith('/api/')) {
+        validateRequestOrigin(req);
         await handleApi(req, res, url);
         return;
       }

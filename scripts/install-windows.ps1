@@ -181,9 +181,13 @@ New-Item -ItemType Directory -Path $stateDir -Force | Out-Null
 # recognised if Node.js or the repository moved since it was started.
 $previousNodePath = ''
 $previousTrayScript = ''
+$previousRepoPath = ''
 if (Test-Path -LiteralPath $manifestPath) {
     try {
         $previousManifest = [System.IO.File]::ReadAllText($manifestPath) | ConvertFrom-Json
+        if ($previousManifest.PSObject.Properties['RepoPath'] -and $previousManifest.RepoPath) {
+            $previousRepoPath = [string]$previousManifest.RepoPath
+        }
         if ($previousManifest.PSObject.Properties['NodePath'] -and $previousManifest.NodePath) {
             $previousNodePath = [string]$previousManifest.NodePath
         }
@@ -216,7 +220,68 @@ $oldServerPid = Read-TrackedPid -Path $serverPidPath
 if ($oldServerPid -gt 0) {
     $expectedServerExecutable = $nodePath
     if (-not [string]::IsNullOrEmpty($previousNodePath)) { $expectedServerExecutable = $previousNodePath }
-    Stop-TrackedProcess -TargetId $oldServerPid -PidFile $serverPidPath -RequiredPattern '--env-file-if-exists=\.env src[\\/]server\.js' -ExpectedExecutable $expectedServerExecutable
+    # Accept both the old relative argument and the tray's absolute quoted path.
+    Stop-TrackedProcess -TargetId $oldServerPid -PidFile $serverPidPath -RequiredPattern '--env-file-if-exists=\.env (?:"[^"]*[\\/])?src[\\/]server\.js' -ExpectedExecutable $expectedServerExecutable
+}
+
+# Fallback for a server that is running but did not leave a usable PID file.
+# Only processes whose executable name matches one of our node binaries AND
+# whose command line contains one of our repositories' src\server.js are
+# stopped, so a server from another checkout is never touched.
+$nodeExecutableNames = @()
+foreach ($knownNodePath in @($nodePath, $previousNodePath)) {
+    if ([string]::IsNullOrEmpty($knownNodePath)) { continue }
+    $nodeExecutableNames += @($knownNodePath -split '[\\/]')[-1].ToLowerInvariant()
+}
+$nodeExecutableNames = @($nodeExecutableNames | Select-Object -Unique)
+
+$serverScriptPatterns = @()
+foreach ($knownRepoPath in @($repoPath, $previousRepoPath)) {
+    if ([string]::IsNullOrEmpty($knownRepoPath)) { continue }
+    if (-not [System.IO.Path]::IsPathRooted($knownRepoPath)) { continue }
+    $trimmedRepoPath = $knownRepoPath.TrimEnd([char[]]@('\', '/'))
+    if ([string]::IsNullOrEmpty($trimmedRepoPath)) { continue }
+    $serverScriptPatterns += [regex]::Escape($trimmedRepoPath) + '[\\/]src[\\/]server\.js'
+}
+$serverScriptPatterns = @($serverScriptPatterns | Select-Object -Unique)
+
+if ($serverScriptPatterns.Count -gt 0 -and $nodeExecutableNames.Count -gt 0) {
+    $nodeProcesses = @()
+    try {
+        $nodeProcesses = @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop)
+    }
+    catch {
+        Write-Warning ('Could not enumerate processes to look for an orphan Reddilert server: ' + $_.Exception.Message)
+    }
+    foreach ($candidate in $nodeProcesses) {
+        # Never touch the installer itself.
+        if ([int]$candidate.ProcessId -eq $PID) { continue }
+        $candidateName = [string]$candidate.Name
+        $candidateExecutable = [string]$candidate.ExecutablePath
+        if (-not [string]::IsNullOrEmpty($candidateExecutable)) {
+            $candidateName = @($candidateExecutable -split '[\\/]')[-1]
+        }
+        if ($nodeExecutableNames -notcontains $candidateName.ToLowerInvariant()) { continue }
+        $commandLine = [string]$candidate.CommandLine
+        if ([string]::IsNullOrEmpty($commandLine)) { continue }
+        $belongsToRepo = $false
+        foreach ($serverScriptPattern in $serverScriptPatterns) {
+            if ($commandLine -match $serverScriptPattern) {
+                $belongsToRepo = $true
+                break
+            }
+        }
+        if (-not $belongsToRepo) { continue }
+        try {
+            Stop-Process -Id $candidate.ProcessId -Force -ErrorAction Stop
+            if (-not (Wait-ForProcessExit -TargetId $candidate.ProcessId -TimeoutSeconds 10)) {
+                Write-Warning ('Orphan server process ' + $candidate.ProcessId + ' did not exit within 10 seconds.')
+            }
+        }
+        catch {
+            Write-Warning ('Could not stop orphan server process ' + $candidate.ProcessId + ': ' + $_.Exception.Message)
+        }
+    }
 }
 
 # Fallback for an instance that is running but did not leave a usable PID file.

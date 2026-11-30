@@ -67,9 +67,21 @@ async function main() {
     );
   }
 
+  let pollTimer;
+  let inFlightTick = null;
+  let shuttingDown = false;
+
   app.server.on('error', (error) => {
     logger.error(`HTTP server error: ${error.message}`);
+    clearTimeout(pollTimer);
     process.exitCode = 1;
+    try {
+      mailer.close();
+    } catch {}
+    try {
+      db.close();
+    } catch {}
+    process.exit(1);
   });
 
   app.server.listen(config.port, config.host, () => {
@@ -90,22 +102,26 @@ async function main() {
         .then(() => logger.info('SMTP connection verified.'))
         .catch((error) => logger.warn(`SMTP check failed: ${error.message}`));
     }
+    schedulePoll(1500);
   });
 
-  let pollTimer;
   function schedulePoll(delayMs) {
     pollTimer = setTimeout(async () => {
-      try {
-        await poller.tick();
-      } catch (error) {
-        logger.error('Scheduled poll failed:', error);
-      }
-      schedulePoll(Math.max(1, config.poll.tickSeconds) * 1000);
+      pollTimer = null;
+      if (shuttingDown) return;
+      inFlightTick = (async () => {
+        try {
+          await poller.tick();
+        } catch (error) {
+          logger.error('Scheduled poll failed:', error);
+        }
+      })();
+      await inFlightTick;
+      inFlightTick = null;
+      if (!shuttingDown) schedulePoll(Math.max(1, config.poll.tickSeconds) * 1000);
     }, delayMs);
   }
-  schedulePoll(1500);
 
-  let shuttingDown = false;
   async function shutdown(signal) {
     if (shuttingDown) return;
     shuttingDown = true;
@@ -115,6 +131,13 @@ async function main() {
       await app.close();
     } catch (error) {
       logger.warn(`HTTP close failed: ${error.message}`);
+    }
+    if (inFlightTick) {
+      try {
+        await inFlightTick;
+      } catch (error) {
+        logger.warn(`Scheduled poll close failed: ${error.message}`);
+      }
     }
     mailer.close();
     db.close();

@@ -61,6 +61,7 @@ const els = {
   settingsStatus: $('#settings-status'),
   settingsSave: $('#settings-save'),
   settingsTestEmail: $('#settings-test-email'),
+  settingsTestInput: $('#settings-test-email-input'),
   settingsTestResult: $('#settings-test-result'),
   settingsEmailDriver: $('#settings-email-driver'),
   settingsRedditSource: $('#settings-reddit-source'),
@@ -86,7 +87,6 @@ const ui = {
   pending: null,
   loading: true,
   loadError: null,
-  stateInFlight: false,
   composerOpen: false,
   composerTrigger: null,
   emptyAction: 'create',
@@ -170,10 +170,16 @@ function formatMatchStamp(unixSeconds) {
 }
 
 function redditUrl(permalink, postId) {
+  const fallback = `https://www.reddit.com/comments/${encodeURIComponent(postId)}/`;
   try {
-    return new URL(permalink || `/comments/${postId}/`, 'https://www.reddit.com').href;
+    const url = new URL(permalink || fallback, 'https://www.reddit.com');
+    const host = url.hostname.toLowerCase();
+    const allowed =
+      (url.protocol === 'https:' || url.protocol === 'http:') &&
+      (host === 'reddit.com' || host.endsWith('.reddit.com'));
+    return allowed ? url.href : fallback;
   } catch {
-    return 'https://www.reddit.com';
+    return fallback;
   }
 }
 
@@ -191,11 +197,15 @@ function markSynced() {
   setSync(`Updated ${timeFormatter.format(ui.lastSyncAt)}`);
 }
 
+function setLiveText(node, text, className) {
+  if (className !== undefined) node.className = className;
+  node.hidden = false;
+  node.textContent = text;
+}
+
 function showToast(message, kind = '') {
   clearTimeout(toastTimer);
-  els.toast.textContent = message;
-  els.toast.className = `toast ${kind}`.trim();
-  els.toast.hidden = false;
+  setLiveText(els.toast, message, `toast ${kind}`.trim());
   toastTimer = setTimeout(
     () => {
       els.toast.hidden = true;
@@ -205,8 +215,7 @@ function showToast(message, kind = '') {
 }
 
 function showFormError(message) {
-  els.formError.textContent = message;
-  els.formError.hidden = false;
+  setLiveText(els.formError, message);
 }
 
 function hideFormError() {
@@ -214,20 +223,24 @@ function hideFormError() {
 }
 
 async function api(path, { method = 'GET', body } = {}) {
-  const init = { method, headers: {} };
+  const init = { method, headers: {}, signal: AbortSignal.timeout(15_000) };
   if (body !== undefined) {
     init.headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(body);
   }
 
   let response;
+  let text;
   try {
     response = await fetch(path, init);
-  } catch {
+    text = await response.text();
+  } catch (error) {
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+      throw new Error('The server took too long to respond.');
+    }
     throw new Error('Could not reach the Reddilert server.');
   }
 
-  const text = await response.text();
   let payload = null;
   if (text) {
     try {
@@ -448,7 +461,7 @@ function configureEmptyState() {
 function updateActionStates(subscription) {
   const isPending = ui.pending?.id === subscription.id;
   const pendingAction = isPending ? ui.pending.action : null;
-  const pendingAnything = isPending;
+  const pendingAnything = Boolean(ui.pending);
 
   els.detailCheck.hidden = !subscription.active;
   els.detailCheck.disabled = pendingAnything;
@@ -514,8 +527,7 @@ function renderDetail() {
   els.detailEmailNote.className = `ledger-note${isConsole ? ' warn' : ''}`;
 
   if (subscription.lastError) {
-    els.detailError.textContent = `Last check failed: ${subscription.lastError}`;
-    els.detailError.hidden = false;
+    setLiveText(els.detailError, `Last check failed: ${subscription.lastError}`);
   } else {
     els.detailError.hidden = true;
   }
@@ -611,7 +623,7 @@ function renderMatches() {
 }
 
 async function fetchMatches(id, { quiet = false } = {}) {
-  if (!id) return;
+  if (!id || ui.selectedId !== id) return;
   if (quiet && ui.matchState.id === id && ui.matchState.status === 'loading') return;
 
   const request = ++matchSequence;
@@ -660,6 +672,7 @@ function openComposer(trigger = null) {
   const wasHidden = els.composer.hidden;
   els.composer.hidden = false;
   els.newAlertButton.setAttribute('aria-expanded', 'true');
+  els.emptyCreate.setAttribute('aria-expanded', 'true');
   ui.composerOpen = true;
   if (wasHidden) {
     ui.composerTrigger = trigger;
@@ -679,6 +692,7 @@ function closeComposer({ restoreFocus = true } = {}) {
   if (els.composer.hidden) return;
   els.composer.hidden = true;
   els.newAlertButton.setAttribute('aria-expanded', 'false');
+  els.emptyCreate.setAttribute('aria-expanded', 'false');
   ui.composerOpen = false;
   if (restoreFocus && ui.composerTrigger?.isConnected) {
     ui.composerTrigger.focus({ preventScroll: true });
@@ -687,10 +701,8 @@ function closeComposer({ restoreFocus = true } = {}) {
 }
 
 async function loadState({ quiet = false, refreshMatches = false } = {}) {
-  if (ui.stateInFlight && quiet) return;
   const request = ++loadSequence;
   if (!quiet) setSync('Updating…', 'loading');
-  ui.stateInFlight = true;
 
   try {
     const payload = await api('/api/state');
@@ -726,7 +738,8 @@ async function loadState({ quiet = false, refreshMatches = false } = {}) {
       fetchMatches(subscription.id);
     } else if (
       refreshMatches ||
-      (ui.matchState.status === 'ready' && subscription.matchCount > ui.matchState.matches.length)
+      (ui.matchState.status === 'ready' &&
+        ui.matchState.matches.length < Math.min(subscription.matchCount, 50))
     ) {
       fetchMatches(subscription.id, { quiet: true });
     }
@@ -744,8 +757,6 @@ async function loadState({ quiet = false, refreshMatches = false } = {}) {
     renderWatchlist();
     renderDetail();
     if (!quiet) showToast(error.message, 'error');
-  } finally {
-    if (request === loadSequence) ui.stateInFlight = false;
   }
 }
 
@@ -989,13 +1000,17 @@ async function saveSettings(event) {
   const smtpPort = Number(form.smtpPort);
   if (form.emailDriver === 'smtp') {
     if (form.smtpSecure && [587, 2525].includes(smtpPort)) {
-      els.settingsError.textContent = `Port ${smtpPort} uses STARTTLS. Turn off Implicit TLS, or use port 465 with it on.`;
-      els.settingsError.hidden = false;
+      setLiveText(
+        els.settingsError,
+        `Port ${smtpPort} uses STARTTLS. Turn off Implicit TLS, or use port 465 with it on.`,
+      );
       return;
     }
     if (!form.smtpSecure && smtpPort === 465) {
-      els.settingsError.textContent = 'Port 465 uses implicit TLS. Turn on Implicit TLS, or use port 587.';
-      els.settingsError.hidden = false;
+      setLiveText(
+        els.settingsError,
+        'Port 465 uses implicit TLS. Turn on Implicit TLS, or use port 587.',
+      );
       return;
     }
   }
@@ -1031,11 +1046,10 @@ async function saveSettings(event) {
       }
     }
 
-    els.settingsStatus.textContent = status.join(' ');
+    setLiveText(els.settingsStatus, status.join(' '));
     if (!result.changed.appPassword) await loadState({ quiet: true });
   } catch (error) {
-    els.settingsError.textContent = error.message;
-    els.settingsError.hidden = false;
+    setLiveText(els.settingsError, error.message);
   } finally {
     els.settingsSave.disabled = ui.settingsLocked;
     els.settingsSave.textContent = 'Save settings';
@@ -1055,13 +1069,11 @@ function describeEmailError(message) {
 
 async function testSettingsEmail() {
   if (ui.settingsLocked) return;
-  const to = settingsField('testEmail')?.value.trim() ?? '';
+  const to = els.settingsTestInput?.value.trim() ?? '';
   els.settingsTestResult.hidden = true;
 
   if (!to) {
-    els.settingsTestResult.textContent = 'Enter a test recipient.';
-    els.settingsTestResult.className = 'settings-result error';
-    els.settingsTestResult.hidden = false;
+    setLiveText(els.settingsTestResult, 'Enter a test recipient.', 'settings-result error');
     return;
   }
 
@@ -1072,16 +1084,17 @@ async function testSettingsEmail() {
       method: 'POST',
       body: { to },
     });
-    els.settingsTestResult.textContent =
+    setLiveText(
+      els.settingsTestResult,
       result.driver === 'console'
         ? 'Console mode: test message printed to the server terminal.'
-        : 'Test email sent.';
-    els.settingsTestResult.className = 'settings-result';
+        : 'Test email sent.',
+      'settings-result',
+    );
     els.settingsTestResult.title = '';
   } catch (error) {
-    els.settingsTestResult.textContent = describeEmailError(error.message);
+    setLiveText(els.settingsTestResult, describeEmailError(error.message), 'settings-result error');
     els.settingsTestResult.title = error.message;
-    els.settingsTestResult.className = 'settings-result error';
   } finally {
     els.settingsTestEmail.disabled = ui.settingsLocked;
     els.settingsTestEmail.textContent = 'Send test';

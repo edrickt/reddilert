@@ -18,7 +18,7 @@ export function normalizeKeywords(input) {
     if (keyword.length > MAX_KEYWORD_LENGTH) {
       throw new Error(`Each keyword must be at most ${MAX_KEYWORD_LENGTH} characters.`);
     }
-    const key = keyword.toLowerCase();
+    const key = keyword.normalize('NFC').toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
     keywords.push(keyword);
@@ -32,8 +32,8 @@ export function normalizeKeywords(input) {
 }
 
 export function matchingKeywords(text, keywords) {
-  const haystack = String(text ?? '').toLowerCase();
-  return keywords.filter((keyword) => haystack.includes(keyword.toLowerCase()));
+  const haystack = String(text ?? '').normalize('NFC').toLowerCase();
+  return keywords.filter((keyword) => haystack.includes(keyword.normalize('NFC').toLowerCase()));
 }
 
 export function matchesKeywords(text, keywords, mode = 'any') {

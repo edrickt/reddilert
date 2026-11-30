@@ -285,10 +285,12 @@ function Read-LogSegment {
 function Get-ServerUrl {
     $segment = Read-LogSegment
     if ([string]::IsNullOrEmpty($segment)) { return $script:DefaultUrl }
-    $urlMatches = [regex]::Matches($segment, 'Local:\s*(http://[^\s]+)')
-    if ($urlMatches.Count -gt 0) {
-        return $urlMatches[$urlMatches.Count - 1].Groups[1].Value
-    }
+    # Only trust the server's own startup banner. Post titles and other logged
+    # payloads can contain "Local: http://..." (for example an email failure),
+    # so match the exact line written by src/log.js and keep the first banner
+    # after the last start marker. The banner is logged before polling begins.
+    $banner = [regex]::Match($segment, '(?m)^\S+ INFO Local: (http://\S+)[ \t]*\r?$')
+    if ($banner.Success) { return $banner.Groups[1].Value }
     return $script:DefaultUrl
 }
 
@@ -423,7 +425,11 @@ function Start-Server {
         Rotate-Log
         $marker = '=== Reddilert server start ' + [DateTime]::UtcNow.ToString('o') + ' ==='
         [System.IO.File]::AppendAllText($script:LogPath, $marker + "`r`n", (New-Object System.Text.UTF8Encoding($false)))
-        $script:serverHost.Start($script:NodePath, '--env-file-if-exists=.env src/server.js', $script:RepoPath, $script:LogPath)
+        # Pass the absolute script path so an orphaned server can be identified
+        # by its command line even when server.pid is missing. Quote it for
+        # repositories whose path contains spaces.
+        $serverArguments = '--env-file-if-exists=.env "' + $serverScript + '"'
+        $script:serverHost.Start($script:NodePath, $serverArguments, $script:RepoPath, $script:LogPath)
     }
     catch {
         $script:lastFailure = 'Could not start Node: ' + $_.Exception.Message

@@ -57,9 +57,10 @@ npm start
 You can also download the repository ZIP from GitHub and extract it. The
 commands after extraction are the same.
 
-The server prints a **Local** and a **LAN** URL. Open either on this machine, or
-open the LAN URL from your phone on the same network. It binds to `0.0.0.0:3000`
-by default.
+The server prints a **Local** and a **LAN** URL. Open the Local URL on this
+machine. The LAN URL is refused in a browser until an app password is set, so
+finish [first-run setup](#first-run-setup) before opening it from your phone. It
+binds to `0.0.0.0:3000` by default.
 
 `npm start` runs in the foreground. To keep Reddilert running after you close
 the terminal, install the background app with `npm run background:install`; see
@@ -70,6 +71,9 @@ precedence. To use a file-based fallback:
 
 - Windows PowerShell: `Copy-Item .env.example .env`
 - macOS/Linux: `cp .env.example .env`
+
+`.env` can contain SMTP, OAuth, and app-password secrets. Restrict it to your
+user with `chmod 600 .env` (on Windows it inherits your profile's ACL).
 
 ## Run on Windows
 
@@ -162,15 +166,16 @@ npm start
 
 ## First-run setup
 
-Open `http://localhost:3000` on the host or `http://<LAN-IP>:3000` from another
-device.
+Open `http://localhost:3000` on the host.
 
 1. **Settings → Server:** set **Base URL** to `http://<LAN-IP>:3000` so links in
    email work from your phone. Save. Host and port changes need a restart.
 2. **Settings → Email:** choose SMTP and configure your provider. Save, then use
    **Test recipient → Send test**. Console mode prints alerts to the terminal.
 3. **Settings → Access:** set an app password before exposing the app on the LAN.
-   Reload and sign in after changing it.
+   Reload and sign in after changing it. Browser access from non-loopback
+   clients is refused until this is set; then open
+   `http://<LAN-IP>:3000` from another device.
 4. Add your first alert from the Alerts tab.
 
 ## Run in the background
@@ -207,6 +212,9 @@ Reddilert**. Quitting stops the server without leaving an orphan process.
 app yourself. Server output and startup errors go to
 `~/Library/Logs/Reddilert/server.log`; `menubar.log` and `menubar.err.log` hold
 the app's own output. **Reveal Log in Finder** selects `server.log` in Finder.
+The LaunchAgent runs with umask `077` (decimal `63`), the log directory is mode
+`0700`, and its log files are mode `0600`. Reinstalling also clears a disabled
+login item override, so a previously disabled agent starts again.
 
 ### Windows: system tray app
 
@@ -233,7 +241,9 @@ bash scripts/uninstall-linux.sh
 The installer writes `~/.config/systemd/user/reddilert.service`, enables it, and
 starts it. Manage it with `systemctl --user status reddilert` and
 `systemctl --user restart reddilert`; follow output with
-`journalctl --user -u reddilert -f`. There is no tray icon on Linux. Add
+`journalctl --user -u reddilert -f`. There is no tray icon on Linux. The unit
+runs with `UMask=0077`, so files the service creates stay private to your user.
+It is limited to 10 starts per 60 seconds before systemd marks it failed. Add
 `--linger` to the installer to start the service at boot without logging in;
 the service then keeps running after you log out.
 
@@ -457,11 +467,12 @@ with an asterisk are also editable in Settings.
 | `HOST` * | `0.0.0.0` | Bind address; `127.0.0.1` for local-only |
 | `BASE_URL` * | `http://localhost:3000` | Public URL used in emails |
 | `DATABASE_PATH` | `./data/reddilert.db` | SQLite file |
-| `APP_PASSWORD` * | empty | HTTP Basic password for the UI/API; empty disables |
+| `APP_PASSWORD` * | empty | HTTP Basic password for the UI/API; empty leaves browser access loopback-only |
 | `API_TOKEN` * | empty | Bearer token for scripted API calls |
 | `REDDIT_SOURCE` * | `auto` | `auto`, `oauth`, `arctic`, `public`, `fixture` |
 | `REDDIT_CLIENT_ID` / `_SECRET` * | empty | OAuth credentials |
 | `REDDIT_USER_AGENT` * | Reddilert UA | Identify your requests |
+| `FIXTURE_DIR` | `./fixtures/reddit` | Replay JSON directory for `REDDIT_SOURCE=fixture` |
 | `REDDIT_MIN_INTERVAL_MS` * | 5000 Arctic / 6000 public / 1000 OAuth | Request spacing |
 | `POLL_TICK_SECONDS` * | `15` | Worker wake-up interval |
 | `SUBSCRIPTION_INTERVAL_SECONDS` * | `60` | Minimum time between checks per alert |
@@ -475,6 +486,11 @@ with an asterisk are also editable in Settings.
 
 Limits: at most 50 alerts, 20 keywords per alert, 64 characters per keyword.
 Secrets entered in Settings are stored unencrypted in `data/reddilert.db`.
+Protect the sensitive files: use `chmod 600 .env`, and note that Reddilert
+creates `data/` with mode `0700` and `data/reddilert.db` (plus its `-wal` and
+`-shm` files) with mode `0600`. The macOS LaunchAgent uses umask `077` (decimal
+`63`) and the Linux unit uses `UMask=0077`, so other files created by the
+background server are private too.
 
 ## API
 
@@ -522,16 +538,23 @@ curl -s -X POST http://localhost:3000/api/settings/test-email \
 
 ## Security and LAN notes
 
+The app is designed for a trusted home LAN. Without an app password and an API
+token, only loopback clients are accepted (apart from the read-only `/healthz`
+health check), so unauthenticated access is limited to this machine.
+
 - There is no HTTPS. Use this on a trusted home LAN only. Do not port-forward it
   to the internet; if you need remote access, put it behind a reverse proxy with
   TLS and authentication (Tailscale/WireGuard is a simpler option).
-- Set an app password in **Settings → Access** before binding to `0.0.0.0`.
-  Without it, anyone on your network can create alerts, change settings, and
-  send email from your SMTP account (within the app's rate limits). The server
-  logs a warning at startup.
+- To use the UI from another device on the LAN, set an app password in
+  **Settings → Access** first; LAN clients that do not authenticate are refused.
+  For scripted API access from another device, set `API_TOKEN`; the browser UI
+  still requires the app password. Set the password before binding to
+  `0.0.0.0`. The server logs a warning at startup if it listens beyond loopback
+  without authentication.
 - Settings, including SMTP and OAuth secrets, are stored unencrypted in
   `data/reddilert.db`. Secrets are never returned by the settings API. Keep the
-  database private, and use `.env` secrets carefully if you use that fallback.
+  database private (`data/` is mode `0700` and the database files are mode
+  `0600`), and use `chmod 600 .env` if you put secrets in the file fallback.
 - The settings API masks saved passwords and tokens. Leaving a secret field
   blank keeps the existing value; use its remove checkbox to clear it.
 - An API token alone cannot authenticate the browser UI. Set an app password

@@ -17,7 +17,14 @@ function oneLine(value, maxLength) {
 function postUrl(post) {
   if (post.permalink) {
     try {
-      return new URL(post.permalink, 'https://www.reddit.com').href;
+      const url = new URL(post.permalink, 'https://www.reddit.com');
+      const host = url.hostname.toLowerCase();
+      if (
+        ['http:', 'https:'].includes(url.protocol) &&
+        (host === 'reddit.com' || host.endsWith('.reddit.com'))
+      ) {
+        return url.href;
+      }
     } catch {
       // Fall through to the constructed URL.
     }
@@ -108,7 +115,7 @@ function testContent({ subscription, baseUrl }) {
   return { subject, text, html };
 }
 
-export function createMailer(config, log) {
+export function createMailer(config, log, { createTransport = nodemailer.createTransport } = {}) {
   const email = config.email;
 
   if (email.driver === 'console') {
@@ -142,10 +149,11 @@ export function createMailer(config, log) {
     };
   }
 
-  const transporter = nodemailer.createTransport({
+  const transporter = createTransport({
     host: email.smtpHost,
     port: email.smtpPort,
     secure: email.smtpSecure,
+    requireTLS: !email.smtpSecure,
     auth: email.smtpUser ? { user: email.smtpUser, pass: email.smtpPass } : undefined,
     connectionTimeout: 10_000,
     greetingTimeout: 10_000,

@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { openDb } from '../src/db.js';
 
@@ -71,6 +74,41 @@ test('listSubscriptions returns no latest match for a new alert', () => {
 
     const [listed] = db.listSubscriptions();
     assert.equal(listed.latestMatch, null);
+  } finally {
+    db.close();
+  }
+});
+
+test(
+  'file-backed databases and their directories are private',
+  { skip: process.platform === 'win32' },
+  () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'reddilert-db-test-'));
+    const dir = path.join(root, 'data');
+    const file = path.join(dir, 'reddilert.db');
+    let db;
+    try {
+      db = openDb(file);
+
+      assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
+      assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+      for (const suffix of ['-wal', '-shm']) {
+        const sidecar = `${file}${suffix}`;
+        if (fs.existsSync(sidecar)) {
+          assert.equal(fs.statSync(sidecar).mode & 0o777, 0o600, sidecar);
+        }
+      }
+    } finally {
+      db?.close();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(':memory: databases still open', () => {
+  const db = openDb(':memory:');
+  try {
+    assert.equal(db.countSubscriptions(), 0);
   } finally {
     db.close();
   }

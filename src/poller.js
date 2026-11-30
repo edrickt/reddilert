@@ -14,8 +14,23 @@ function matchPost(subscription, post) {
 
 export function createPoller({ db, config, fetchPosts, mailer, now = Date.now, log }) {
   let running = false;
+  const retentionSeconds = Math.max(RETENTION_SECONDS, config.poll.maxGapSeconds);
+  const pollChains = new Map();
 
   const nowSeconds = () => Math.floor(now() / 1000);
+
+  function enqueuePoll(subscription, options) {
+    const id = subscription.id;
+    const previous = pollChains.get(id) ?? Promise.resolve();
+    const result = previous
+      .catch(() => {})
+      .then(() => pollSubscription(subscription, options));
+    const tail = result.catch(() => {}).then(() => {
+      if (pollChains.get(id) === tail) pollChains.delete(id);
+    });
+    pollChains.set(id, tail);
+    return result;
+  }
 
   async function pollSubscription(subscription, { cache, budget }) {
     const current = nowSeconds();
@@ -28,7 +43,13 @@ export function createPoller({ db, config, fetchPosts, mailer, now = Date.now, l
     try {
       const cacheKey = subscription.subreddit.toLowerCase();
       if (!cache.has(cacheKey)) {
-        cache.set(cacheKey, fetchPosts(subscription.subreddit));
+        cache.set(
+          cacheKey,
+          Promise.resolve(fetchPosts(subscription.subreddit)).catch((error) => {
+            cache.delete(cacheKey);
+            throw error;
+          }),
+        );
       }
       const posts = await cache.get(cacheKey);
       fetched = posts.length;
@@ -121,18 +142,19 @@ export function createPoller({ db, config, fetchPosts, mailer, now = Date.now, l
       const results = [];
 
       for (const subscription of due) {
-        results.push(await pollSubscription(subscription, { cache, budget }));
+        if (budget.remaining <= 0) break;
+        results.push(await enqueuePoll(subscription, { cache, budget }));
       }
 
-      db.pruneSeen(current - RETENTION_SECONDS);
+      db.pruneSeen(current - retentionSeconds);
 
       const emailsSent = results.reduce((total, result) => total + result.emailsSent, 0);
-      if (due.length > 0 || emailsSent > 0) {
+      if (results.length > 0 || emailsSent > 0) {
         log.info(
-          `Poll complete: ${due.length} subscription(s), ${emailsSent} email(s) sent.`,
+          `Poll complete: ${results.length} subscription(s), ${emailsSent} email(s) sent.`,
         );
       }
-      return { skipped: false, checked: due.length, emailsSent, results };
+      return { skipped: false, checked: results.length, emailsSent, results };
     } finally {
       running = false;
     }
@@ -141,11 +163,11 @@ export function createPoller({ db, config, fetchPosts, mailer, now = Date.now, l
   async function checkSubscription(id) {
     const subscription = db.getSubscription(id);
     if (!subscription) return null;
-    const result = await pollSubscription(subscription, {
+    const result = await enqueuePoll(subscription, {
       cache: new Map(),
       budget: { remaining: config.poll.maxEmailsPerTick },
     });
-    db.pruneSeen(nowSeconds() - RETENTION_SECONDS);
+    db.pruneSeen(nowSeconds() - retentionSeconds);
     return result;
   }
 

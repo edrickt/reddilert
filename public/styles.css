@@ -439,8 +439,12 @@ select {
 input:focus,
 select:focus {
   border-color: var(--accent);
-  outline: none;
   box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+input:focus:not(:focus-visible),
+select:focus:not(:focus-visible) {
+  outline: none;
 }
 
 .input-with-prefix {
@@ -1315,6 +1319,10 @@ select:focus {
 
   .sync-status {
     display: none;
+  }
+
+  .sync-status.is-error {
+    display: inline;
   }
 
   .settings-view {

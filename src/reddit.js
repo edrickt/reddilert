@@ -5,6 +5,7 @@ const SUBREDDIT_PATTERN = /^[A-Za-z0-9_]{2,21}$/;
 const DEFAULT_MIN_INTERVAL_MS = { public: 6000, oauth: 1000, arctic: 5000, fixture: 0 };
 const ARCTIC_BASE = 'https://arctic-shift.photon-reddit.com';
 const ARCTIC_FIELDS = 'id,title,selftext,author,created_utc,subreddit';
+const REMOVED_SENTINELS = new Set(['[removed]', '[deleted]']);
 
 export class RedditError extends Error {
   constructor(message, { status = null, retryAfter = null } = {}) {
@@ -26,6 +27,27 @@ function normalizePost(data) {
     createdUtc: Number.isFinite(createdUtc) ? createdUtc : 0,
     subreddit: typeof data.subreddit === 'string' ? data.subreddit : '',
   };
+}
+
+function isRemovedPost(data) {
+  const title = typeof data.title === 'string' ? data.title.trim() : '';
+  const selftext = typeof data.selftext === 'string' ? data.selftext.trim() : '';
+  return REMOVED_SENTINELS.has(title) || REMOVED_SENTINELS.has(selftext);
+}
+
+function parseRetryAfterSeconds(value, nowMs) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    return Number.isFinite(seconds) ? seconds : null;
+  }
+  const timestamp = Date.parse(trimmed);
+  if (!Number.isNaN(timestamp)) {
+    return Math.max(0, Math.ceil((timestamp - nowMs) / 1000));
+  }
+  return null;
 }
 
 function dedupeAndSort(posts) {
@@ -100,7 +122,7 @@ function httpError(status, body, retryAfter, apiName = 'Reddit') {
   );
 }
 
-export function createRedditFetcher(config, log) {
+export function createRedditFetcher(config, log, { now = Date.now } = {}) {
   const reddit = config.reddit;
   const source =
     reddit.source === 'auto'
@@ -111,6 +133,7 @@ export function createRedditFetcher(config, log) {
   const minIntervalMs = reddit.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS[source];
 
   let lastRequestAt = 0;
+  let blockedUntil = 0;
   let requestChain = Promise.resolve();
   let accessToken = null;
   let accessTokenExpiresAt = 0;
@@ -118,14 +141,33 @@ export function createRedditFetcher(config, log) {
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  function rateLimited(operation) {
+  function ensureNotBlocked(apiName) {
+    const remainingMs = blockedUntil - now();
+    if (remainingMs <= 0) return;
+    const retryAfter = Math.max(1, Math.ceil(remainingMs / 1000));
+    throw new RedditError(`${apiName} is rate-limited; retry after ${retryAfter}s.`, {
+      status: 429,
+      retryAfter,
+    });
+  }
+
+  function retryAfterSecondsFor(headers) {
+    const retryAfter = parseRetryAfterSeconds(headers.get('retry-after'), now());
+    if (retryAfter !== null) return retryAfter;
+    const reset = Number(headers.get('x-ratelimit-reset'));
+    if (Number.isFinite(reset) && reset > 0) return reset;
+    return 60;
+  }
+
+  function rateLimited(operation, apiName = 'Reddit') {
     const result = requestChain.then(async () => {
-      const wait = lastRequestAt + minIntervalMs - Date.now();
+      ensureNotBlocked(apiName);
+      const wait = lastRequestAt + minIntervalMs - now();
       if (wait > 0) await sleep(wait);
       try {
         return await operation();
       } finally {
-        lastRequestAt = Date.now();
+        lastRequestAt = now();
       }
     });
     requestChain = result.then(
@@ -151,10 +193,27 @@ export function createRedditFetcher(config, log) {
       throw new RedditError(`Could not reach ${apiName}: ${error?.message ?? error}`);
     }
 
-    const body = await response.text();
+    let body;
+    try {
+      body = await response.text();
+    } catch (error) {
+      throw new RedditError(
+        `${apiName} response could not be read: ${error?.message ?? error}`,
+      );
+    }
     if (!response.ok) {
+      if (response.status === 429) {
+        const retryAfter = retryAfterSecondsFor(response.headers);
+        blockedUntil = Math.max(blockedUntil, now() + retryAfter * 1000);
+        throw httpError(response.status, body, retryAfter, apiName);
+      }
       const retryAfter = Number(response.headers.get('retry-after')) || null;
       throw httpError(response.status, body, retryAfter, apiName);
+    }
+    const remaining = response.headers.get('x-ratelimit-remaining');
+    const reset = Number(response.headers.get('x-ratelimit-reset'));
+    if (remaining === '0' && Number.isFinite(reset) && reset > 0) {
+      blockedUntil = Math.max(blockedUntil, now() + reset * 1000);
     }
     return body;
   }
@@ -232,15 +291,16 @@ export function createRedditFetcher(config, log) {
       sort: 'desc',
       fields: ARCTIC_FIELDS,
     });
-    const body = await rateLimited(() =>
-      fetchText(`${ARCTIC_BASE}/api/posts/search?${params}`, {}, 'Arctic Shift'),
+    const body = await rateLimited(
+      () => fetchText(`${ARCTIC_BASE}/api/posts/search?${params}`, {}, 'Arctic Shift'),
+      'Arctic Shift',
     );
     const payload = parseJson(body, `r/${subreddit} from Arctic Shift`, 'Arctic Shift');
     if (!Array.isArray(payload?.data)) {
       throw new RedditError('Arctic Shift returned an unexpected response.');
     }
     const posts = payload.data
-      .filter((item) => item && item.id)
+      .filter((item) => item && item.id && !isRemovedPost(item))
       .map((item) =>
         normalizePost({
           ...item,
@@ -275,11 +335,20 @@ export function createRedditFetcher(config, log) {
     if (!Array.isArray(items)) {
       throw new RedditError(`Fixture ${file} must be a Reddit listing or an array of posts.`);
     }
-    const posts = items
-      .map((item) => item?.data ?? item)
-      .filter((item) => item && item.id)
-      .map(normalizePost);
-    return dedupeAndSort(posts);
+    const posts = dedupeAndSort(
+      items
+        .map((item) => item?.data ?? item)
+        .filter((item) => item && item.id)
+        .map(normalizePost),
+    );
+    const newestCreatedUtc = posts[0]?.createdUtc ?? 0;
+    if (newestCreatedUtc > 0) {
+      const shiftSeconds = Math.floor(now() / 1000) - newestCreatedUtc;
+      for (const post of posts) {
+        if (post.createdUtc !== 0) post.createdUtc += shiftSeconds;
+      }
+    }
+    return posts;
   }
 
   return {

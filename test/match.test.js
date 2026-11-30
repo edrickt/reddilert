@@ -28,6 +28,26 @@ test('matching is case-insensitive substring matching over title and body text',
   assert.equal(matchesKeywords(text, ['missing'], 'any'), false);
 });
 
+test('matching normalizes Unicode composition in both directions', () => {
+  const composed = 'caf\u00e9';
+  const decomposed = 'cafe\u0301';
+  assert.equal(matchesKeywords(`a ${decomposed} visit`, [composed]), true);
+  assert.equal(matchesKeywords(`a ${composed} visit`, [decomposed]), true);
+  assert.deepEqual(matchingKeywords(`a ${decomposed} visit`, [composed]), [composed]);
+});
+
+test('normalizeKeywords deduplicates composed and decomposed spellings', () => {
+  const composed = 'caf\u00e9';
+  const decomposed = 'cafe\u0301';
+  assert.deepEqual(normalizeKeywords([composed, decomposed]), [composed]);
+  assert.deepEqual(normalizeKeywords([decomposed, composed]), [decomposed]);
+});
+
+test('lookalike letters are not treated as equivalent', () => {
+  assert.equal(matchesKeywords('\u0131stanbul', ['istanbul']), false);
+  assert.equal(matchesKeywords('istanbul', ['\u0131stanbul']), false);
+});
+
 test('multi-word keywords match as literal phrases', () => {
   assert.equal(matchesKeywords('A guide to big data pipelines', ['big data']), true);
   assert.equal(matchesKeywords('Big, mostly data-related thoughts', ['big data']), false);

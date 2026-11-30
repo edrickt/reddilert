@@ -144,7 +144,8 @@ if ($trayPid -gt 0) {
 # leave an untracked child behind.
 $serverPid = Read-TrackedPid -Path $serverPidPath
 if ($serverPid -gt 0) {
-    Stop-TrackedProcess -TargetId $serverPid -PidFile $serverPidPath -RequiredPattern '--env-file-if-exists=\.env src[\\/]server\.js' -ExpectedExecutable $nodePath
+    # Accept both the old relative argument and the tray's absolute quoted path.
+    Stop-TrackedProcess -TargetId $serverPid -PidFile $serverPidPath -RequiredPattern '--env-file-if-exists=\.env (?:"[^"]*[\\/])?src[\\/]server\.js' -ExpectedExecutable $nodePath
 }
 
 # Fallback for a tray that is running without a usable PID file. Only exact

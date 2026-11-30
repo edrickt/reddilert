@@ -46,8 +46,10 @@ Linux has no tray icon. Use systemctl and journalctl:
 EOF
 }
 
-# Escape a value that systemd uses whole, such as WorkingDirectory=, where the
-# value is taken literally and only specifiers (%) are expanded.
+# Render a value that systemd uses whole, such as WorkingDirectory=. Quote it
+# so spaces stay part of one value, escape the backslash and double quote for
+# systemd's C-style parsing, and double % so specifier expansion leaves it
+# literal.
 systemd_path_value() {
   local value=$1
   case $value in
@@ -60,7 +62,10 @@ systemd_path_value() {
       die "cannot represent a path ending in whitespace: $value"
       ;;
   esac
-  printf '%s' "${value//%/%%}"
+  value=${value//\\/\\\\}
+  value=${value//\"/\\\"}
+  value=${value//%/%%}
+  printf '"%s"' "$value"
 }
 
 # Escape one ExecStart= argument: quote it for systemd's command line parser,
