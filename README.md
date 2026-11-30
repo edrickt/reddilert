@@ -2,8 +2,9 @@
 
 Self-hosted email alerts for new Reddit posts that match your keywords.
 
-One Node process, SQLite storage, a small browser UI, no build step. Runs on your
-LAN at `http://<your-ip>:3000`.
+One Node process (plus an optional menu bar/tray helper), SQLite storage, a
+small browser UI, and no bundler. Runs on your LAN at
+`http://<your-ip>:3000`.
 
 ## What it does
 
@@ -23,6 +24,9 @@ LAN at `http://<your-ip>:3000`.
   `node:sqlite` module and `fetch`, so there is no native build step.
 - Windows 10/11, macOS, or Linux.
 - A modern browser.
+- **macOS background app only:** Xcode Command Line Tools for `swiftc`
+  (`xcode-select --install`). The menu bar helper is compiled locally once
+  during installation.
 - Git is optional if you download the repository ZIP instead.
 - A mailbox with SMTP access if you want real email alerts. Console mode works
   with no email account.
@@ -56,6 +60,10 @@ commands after extraction are the same.
 The server prints a **Local** and a **LAN** URL. Open either on this machine, or
 open the LAN URL from your phone on the same network. It binds to `0.0.0.0:3000`
 by default.
+
+`npm start` runs in the foreground. To keep Reddilert running after you close
+the terminal, install the background app with `npm run background:install`; see
+[Run in the background](#run-in-the-background).
 
 `.env` is optional. The Settings tab is the normal configuration path and takes
 precedence. To use a file-based fallback:
@@ -95,6 +103,10 @@ npm start
 - If PowerShell blocks `npm.ps1`, use `npm.cmd start` (or adjust the execution
   policy for your user).
 
+To keep it running in the system tray, install the background app with
+`npm run background:install`; see
+[Run in the background](#run-in-the-background).
+
 ## Run on macOS
 
 Install Node.js 24 from <https://nodejs.org/en/download>, or use Homebrew/nvm:
@@ -117,7 +129,9 @@ npm start
 - Find the Wi-Fi IP with `ipconfig getifaddr en0`. For Ethernet, use the active
   service's IPv4 address in **System Settings → Network**.
 - If the macOS firewall is enabled, allow incoming connections for Node.js.
-- Keep the terminal open while Reddilert runs. `Ctrl+C` stops it.
+- `npm start` is a foreground process; `Ctrl+C` stops it. For a permanent host,
+  install the menu bar app with `npm run background:install`; see
+  [Run in the background](#run-in-the-background).
 
 ## Run on Linux
 
@@ -142,8 +156,9 @@ npm start
   `ip -4 addr show scope global`.
 - Allow incoming TCP port 3000 only from your LAN in the host firewall (for
   example, UFW or firewalld). Do not expose it directly to the public internet.
-- Keep the process running with systemd or another service manager if this is a
-  permanent host. Run it with the repository as its working directory.
+- For a permanent host, install the systemd user service with
+  `npm run background:install`; see
+  [Run in the background](#run-in-the-background).
 
 ## First-run setup
 
@@ -158,25 +173,124 @@ device.
    Reload and sign in after changing it.
 4. Add your first alert from the Alerts tab.
 
-## Keep it running
+## Run in the background
 
-`npm start` is a foreground process; keep the terminal open.
+`npm start` is a foreground process; closing the terminal stops it. For a host
+that should stay up, install the background app for your platform. From the
+repository root:
 
-- **Windows:** create a Task Scheduler task at logon, or use NSSM, with the
-  repository as the working directory and `npm start` as the command.
-- **macOS:** use a `launchd` user agent or a terminal multiplexer such as tmux.
-- **Linux:** use a systemd service with the repository as `WorkingDirectory`.
+```sh
+npm run background:install
+```
 
-Run only one Reddilert instance against a given SQLite database. If you change
-the port or host, update the service configuration and restart it.
+This runs the installer for the current platform, and
+`npm run background:uninstall` removes the app and its autostart entry.
+Uninstalling leaves `data/` and the logs in place. You can also run the platform
+scripts directly; their commands are listed below.
+
+### macOS: menu bar app
+
+```sh
+bash scripts/install-macos.sh
+bash scripts/uninstall-macos.sh
+```
+
+The installer compiles `Reddilert.app` into `~/Applications` (it needs the
+Xcode Command Line Tools), registers the LaunchAgent
+`com.reddilert.menubar`, starts it now and at login, and prints the paths. The
+app lives in the menu bar only, with no Dock icon. Its menu shows the state and
+URL, and has **Open Reddilert**, **Start Server** or **Stop Server**,
+**Restart Server**, **Reveal Log in Finder**, **Start at Login**, and **Quit
+Reddilert**. Quitting stops the server without leaving an orphan process.
+
+**Start at Login** is on after installation; untick it in the menu to start the
+app yourself. Server output and startup errors go to
+`~/Library/Logs/Reddilert/server.log`; `menubar.log` and `menubar.err.log` hold
+the app's own output. **Reveal Log in Finder** selects `server.log` in Finder.
+
+### Windows: system tray app
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\install-windows.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\uninstall-windows.ps1
+```
+
+The installer writes `%LOCALAPPDATA%\Reddilert\install.json`, adds a Startup
+shortcut, and starts the tray app hidden. No administrator rights are needed.
+The tray menu has **Open Reddilert**, **Start Server** or **Stop Server**,
+**Restart Server**, **Open Log**, **Start with Windows**, and **Exit**; Exit
+stops the server. **Start with Windows** is on after installation; untick it to
+start the tray yourself. Server output is in
+`%LOCALAPPDATA%\Reddilert\server.log`.
+
+### Linux: systemd user service
+
+```sh
+bash scripts/install-linux.sh
+bash scripts/uninstall-linux.sh
+```
+
+The installer writes `~/.config/systemd/user/reddilert.service`, enables it, and
+starts it. Manage it with `systemctl --user status reddilert` and
+`systemctl --user restart reddilert`; follow output with
+`journalctl --user -u reddilert -f`. There is no tray icon on Linux. Add
+`--linger` to the installer to start the service at boot without logging in;
+the service then keeps running after you log out.
+
+### One instance, one database
+
+Run only one Reddilert instance against a given `data/reddilert.db`. Stop a
+foreground `npm start` before installing, and do not run a second copy of the
+repository against the same database. Uninstalling leaves `data/` and the logs
+in place, so settings and alerts survive a reinstall.
+
+### Moving the repository or changing Node
+
+The installers record absolute paths to the repository and the `node`
+executable. After moving or renaming the folder, switching Node versions, or
+reinstalling Node, run `npm run background:install` again from the new location;
+it replaces the existing autostart entry with the new paths. On macOS use
+**Start at Login** in the menu; on Windows use **Start with Windows** in the
+tray menu.
+
+### After an update
+
+Run `git pull` and `npm install`, then restart the app: **Restart Server** in
+the macOS menu or Windows tray, or `systemctl --user restart reddilert` on
+Linux. A foreground `npm start` needs `Ctrl+C` and a fresh start. See
+[Updating](#updating).
+
+### Troubleshooting
+
+- **Port already in use** — another process, often an old foreground
+  `npm start`, holds the port. Find it with `lsof -i :3000` on macOS/Linux or
+  `netstat -ano | findstr :3000` on Windows, stop it, then restart from the menu
+  or with `systemctl --user restart reddilert`. Change the port in **Settings →
+  Server** and restart.
+- **macOS: no icon or no start at login** — check **System Settings → General →
+  Login Items** for Reddilert and approve it if macOS disabled it, then make
+  sure **Start at Login** is ticked in the menu. Reinstalling restores the
+  LaunchAgent.
+- **LAN address is unreachable** — allow Node.js on **Private networks** in
+  Windows Defender Firewall, allow incoming connections for Node.js in the macOS
+  firewall, or open TCP 3000 from your LAN in the Linux host firewall (UFW,
+  firewalld). `http://localhost:3000` keeps working when the LAN is blocked.
+- **The icon shows failed** — open the log. Startup errors such as an occupied
+  port or a bad `.env` are recorded there. Fix the cause, then use **Start
+  Server** or **Restart Server**.
 
 ## Updating
 
 ```sh
 git pull
 npm install
-# restart the Reddilert process
 ```
+
+Then restart Reddilert so it runs the new code: use **Restart Server** in the
+macOS menu bar app or Windows tray, run `systemctl --user restart reddilert` on
+Linux, or stop a foreground `npm start` with `Ctrl+C` and start it again. See
+[Run in the background](#run-in-the-background) if you have not installed the
+background app yet.
 
 Settings and alerts live in `data/reddilert.db`, which is ignored by Git and is
 not changed by an update. Back it up while the server is stopped.

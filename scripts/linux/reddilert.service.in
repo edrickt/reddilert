@@ -1,0 +1,13 @@
+[Unit]
+Description=Reddilert keyword alert server
+
+[Service]
+Type=simple
+WorkingDirectory=@WORKING_DIRECTORY@
+ExecStart=@EXEC_START@
+Restart=on-failure
+RestartSec=5
+SyslogIdentifier=reddilert
+
+[Install]
+WantedBy=default.target
