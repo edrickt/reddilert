@@ -1,0 +1,55 @@
+{
+  "kind": "Listing",
+  "data": {
+    "children": [
+      {
+        "kind": "t3",
+        "data": {
+          "id": "fixture001",
+          "subreddit": "programming",
+          "title": "Show Reddilert: email alerts for self-hosted keyword watches",
+          "author": "fixture_user",
+          "permalink": "/r/programming/comments/fixture001/show_reddilert/",
+          "created_utc": 1764374400,
+          "selftext": "A tiny self-hosted app that emails you when a new post matches your keywords."
+        }
+      },
+      {
+        "kind": "t3",
+        "data": {
+          "id": "fixture002",
+          "subreddit": "programming",
+          "title": "Ask: is Rust still worth it for small CLI tools?",
+          "author": "ferris_fan",
+          "permalink": "/r/programming/comments/fixture002/ask_rust_cli/",
+          "created_utc": 1764370800,
+          "selftext": "I keep reaching for Go, but borrow checking is nice. What do you use for throwaway homelab utilities?"
+        }
+      },
+      {
+        "kind": "t3",
+        "data": {
+          "id": "fixture003",
+          "subreddit": "programming",
+          "title": "A manifesto against unreadable error messages",
+          "author": "gooderrors",
+          "permalink": "/r/programming/comments/fixture003/error_messages/",
+          "created_utc": 1764367200,
+          "selftext": "Show the user what happened, what it means, and what to do next."
+        }
+      },
+      {
+        "kind": "t3",
+        "data": {
+          "id": "fixture004",
+          "subreddit": "programming",
+          "title": "Homelab dashboard built with SQLite and 800 lines of JavaScript",
+          "author": "lanparty",
+          "permalink": "/r/programming/comments/fixture004/homelab_dashboard/",
+          "created_utc": 1764363600,
+          "selftext": "No build step, no containers. It runs on a Raspberry Pi and sends email through Gmail SMTP."
+        }
+      }
+    ]
+  }
+}

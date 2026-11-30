@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#ffffff" />
+    <title>Reddilert — Reddit keyword alerts</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body data-view="alerts">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="topbar-leading">
+          <a class="brand" href="/" aria-label="Reddilert home">
+            <span class="brand-text">Reddilert</span>
+            <span class="brand-sub">Reddit keyword alerts</span>
+          </a>
+          <nav class="view-tabs" aria-label="Sections">
+            <button id="tab-alerts" class="view-tab" type="button" data-view="alerts" aria-current="page">
+              Alerts
+            </button>
+            <button id="tab-settings" class="view-tab" type="button" data-view="settings">
+              Settings
+            </button>
+          </nav>
+        </div>
+        <div class="topbar-tools">
+          <span id="sync-status" class="sync-status">
+            <span id="sync-text">Connecting…</span>
+          </span>
+          <button id="refresh-button" class="button ghost" type="button">
+            <span>Refresh</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div id="notice-band" class="notice-band" hidden>
+      <div id="runtime-notice" class="notice-inner"></div>
+    </div>
+
+    <main id="alerts-view" class="workspace">
+      <aside class="watch-pane" aria-labelledby="watchlist-title">
+        <div class="pane-head">
+          <div class="pane-title">
+            <h2 id="watchlist-title">Watchlist</h2>
+            <span id="alert-count" class="count">0</span>
+          </div>
+          <button
+            id="new-alert-button"
+            class="button small"
+            type="button"
+            aria-expanded="false"
+            aria-controls="composer"
+          >Add alert</button>
+        </div>
+
+        <section id="composer" class="composer" aria-labelledby="composer-title" hidden>
+          <div class="composer-head">
+            <h2 id="composer-title">Add alert</h2>
+          </div>
+          <form id="create-form" autocomplete="off">
+            <label class="field">
+              <span>Subreddit</span>
+              <span class="input-with-prefix">
+                <span class="prefix" aria-hidden="true">r/</span>
+                <input name="subreddit" placeholder="programming" required maxlength="120" spellcheck="false" />
+              </span>
+            </label>
+            <label class="field">
+              <span>Keywords</span>
+              <input name="keywords" placeholder="self-hosted, backup" required maxlength="1320" />
+              <span class="help">Comma separated. Case-insensitive match in title and body.</span>
+            </label>
+            <label class="field">
+              <span>Match</span>
+              <select name="matchMode">
+                <option value="any">Any keyword</option>
+                <option value="all">All keywords</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Email to</span>
+              <input name="email" type="email" placeholder="you@example.com" required maxlength="254" />
+            </label>
+            <p id="form-error" class="form-error" role="alert" hidden></p>
+            <div class="form-actions">
+              <button class="button primary" type="submit">Add alert</button>
+              <button id="cancel-composer" class="button ghost" type="button">Cancel</button>
+            </div>
+          </form>
+        </section>
+
+        <div id="watchlist-body" class="watchlist-body">
+          <div class="watch-skeleton" role="status" aria-label="Loading alerts">
+            <span class="skeleton-block"></span>
+            <span class="skeleton-block"></span>
+            <span class="skeleton-block"></span>
+          </div>
+        </div>
+      </aside>
+
+      <section id="detail-pane" class="detail-pane" aria-label="Alert detail">
+        <div id="detail-empty" class="detail-empty">
+          <h1 id="empty-title">Add alert</h1>
+          <p id="empty-copy">Choose a subreddit and keywords.</p>
+          <button id="empty-create" class="button primary" type="button">Add alert</button>
+        </div>
+
+        <div id="detail-view" hidden>
+          <header class="detail-head">
+            <div class="detail-title">
+              <h1 id="detail-subreddit"></h1>
+              <span id="detail-status" class="status-tag"></span>
+            </div>
+            <div class="detail-actions">
+              <button id="detail-check" class="button primary" type="button" data-action="check">
+                Check now
+              </button>
+              <button id="detail-toggle" class="button" type="button" data-action="toggle"></button>
+              <button id="detail-test" class="button" type="button" data-action="test">Test email</button>
+              <button id="detail-delete" class="button quiet-danger" type="button" data-action="delete">
+                Delete
+              </button>
+            </div>
+          </header>
+
+          <div id="detail-error" class="inline-error" role="alert" hidden></div>
+
+          <dl class="stats">
+            <div>
+              <dt>Last checked</dt>
+              <dd id="detail-lastchecked"></dd>
+            </div>
+            <div>
+              <dt>Emailed</dt>
+              <dd id="detail-alertcount"></dd>
+            </div>
+            <div>
+              <dt>Added</dt>
+              <dd id="detail-since"></dd>
+            </div>
+          </dl>
+
+          <details id="detail-disclosure" class="detail-disclosure">
+            <summary>Alert details</summary>
+            <div class="detail-ledger">
+              <div class="ledger-block">
+                <h2>Keywords</h2>
+                <ul id="detail-keywords" class="keyword-list"></ul>
+                <p id="detail-matchmode" class="ledger-note"></p>
+              </div>
+              <div class="ledger-block">
+                <h2>Email</h2>
+                <p id="detail-email" class="ledger-value"></p>
+                <p id="detail-email-note" class="ledger-note"></p>
+              </div>
+            </div>
+          </details>
+
+          <section class="matches-section" aria-labelledby="matches-title">
+            <div class="section-head">
+              <h2 id="matches-title">Matches</h2>
+              <span id="matches-count" class="count"></span>
+            </div>
+            <div id="matches-body" class="matches-body"></div>
+          </section>
+        </div>
+      </section>
+    </main>
+
+    <main id="settings-view" class="settings-view" hidden>
+      <div class="settings-shell">
+        <header class="settings-head">
+          <h1>Settings</h1>
+          <p>Stored in the app database. Changes apply immediately unless noted.</p>
+        </header>
+
+        <div id="settings-loading" class="settings-loading" role="status">Loading settings…</div>
+        <div id="settings-load-error" class="settings-load-error" role="alert" hidden>
+          <p id="settings-load-error-text"></p>
+          <button id="settings-retry" class="button" type="button">Try again</button>
+        </div>
+
+        <form id="settings-form" autocomplete="off" hidden>
+          <section class="settings-section">
+            <h2>Email</h2>
+            <p class="settings-desc">How alert emails are delivered. The From address must be allowed by your provider.</p>
+            <div class="settings-grid">
+              <label class="field">
+                <span>Delivery</span>
+                <select name="emailDriver" id="settings-email-driver">
+                  <option value="console">Console (no email)</option>
+                  <option value="smtp">SMTP</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>From</span>
+                <input name="emailFrom" placeholder="Reddilert <alerts@example.com>" />
+              </label>
+            </div>
+
+            <div id="settings-smtp-fields" class="settings-fields">
+              <div class="settings-grid">
+                <label class="field">
+                  <span>SMTP host</span>
+                  <input name="smtpHost" placeholder="smtp.gmail.com" spellcheck="false" />
+                </label>
+                <label class="field">
+                  <span>Port</span>
+                  <input name="smtpPort" type="number" min="1" max="65535" inputmode="numeric" />
+                </label>
+                <label class="field">
+                  <span>Username</span>
+                  <input name="smtpUser" autocomplete="username" spellcheck="false" />
+                </label>
+                <label class="field">
+                  <span>Password</span>
+                  <input name="smtpPass" type="password" autocomplete="new-password" />
+                </label>
+              </div>
+              <label class="check">
+                <input name="smtpSecure" type="checkbox" />
+                <span>Use TLS (usually port 465)</span>
+              </label>
+              <label id="settings-smtp-clear" class="check" hidden>
+                <input name="clearSmtpPass" type="checkbox" />
+                <span>Remove saved SMTP password</span>
+              </label>
+              <p class="help">
+                Mailtrap Sandbox: <strong>sandbox.smtp.mailtrap.io</strong>, port 2525 or 587 (TLS off) or
+                465 (TLS on). It captures mail and does not deliver. Mailtrap Live Sending:
+                <strong>live.smtp.mailtrap.io</strong>, port 587, TLS off, username
+                <strong>api</strong>, API token as password. Verify the sending domain first.
+              </p>
+            </div>
+
+            <div class="settings-test">
+              <label class="field">
+                <span>Test recipient</span>
+                <input name="testEmail" type="email" placeholder="you@example.com" />
+              </label>
+              <button id="settings-test-email" class="button" type="button">Send test</button>
+            </div>
+            <p id="settings-test-result" class="settings-result" role="status" hidden></p>
+            <p class="help">Testing uses saved settings. Save changes first.</p>
+          </section>
+
+          <section class="settings-section">
+            <h2>Reddit</h2>
+            <p class="settings-desc">Where new posts are read from.</p>
+            <div class="settings-grid">
+              <label class="field">
+                <span>Source</span>
+                <select name="redditSource" id="settings-reddit-source" aria-describedby="settings-source-help">
+                  <option value="auto">Auto</option>
+                  <option value="arctic">Arctic Shift</option>
+                  <option value="oauth">Reddit OAuth</option>
+                  <option value="public">Public Reddit JSON</option>
+                  <option value="fixture">Offline fixture</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>User agent</span>
+                <input name="redditUserAgent" spellcheck="false" />
+              </label>
+            </div>
+            <p id="settings-source-help" class="help"></p>
+
+            <div id="settings-oauth-fields" class="settings-fields">
+              <div class="settings-grid">
+                <label class="field">
+                  <span>Client ID</span>
+                  <input name="redditClientId" autocomplete="off" spellcheck="false" />
+                </label>
+                <label class="field">
+                  <span>Client secret</span>
+                  <input name="redditClientSecret" type="password" autocomplete="new-password" />
+                </label>
+              </div>
+              <label id="settings-reddit-secret-clear" class="check" hidden>
+                <input name="clearRedditClientSecret" type="checkbox" />
+                <span>Remove saved client secret</span>
+              </label>
+            </div>
+
+            <div id="settings-fixture-fields" class="settings-fields" hidden>
+              <label class="field">
+                <span>Fixture directory</span>
+                <input name="redditFixtureDir" spellcheck="false" />
+              </label>
+            </div>
+
+            <label class="field settings-narrow">
+              <span>Minimum request interval (ms)</span>
+              <input name="redditMinIntervalMs" type="number" min="0" max="600000" inputmode="numeric" placeholder="Source default" />
+            </label>
+          </section>
+
+          <section class="settings-section">
+            <h2>Checking</h2>
+            <p class="settings-desc">How often and how hard Reddilert polls.</p>
+            <div class="settings-grid">
+              <label class="field">
+                <span>Subscription interval (seconds)</span>
+                <input name="subscriptionIntervalSeconds" type="number" min="5" max="86400" inputmode="numeric" />
+              </label>
+              <label class="field">
+                <span>Poll tick (seconds)</span>
+                <input name="pollTickSeconds" type="number" min="1" max="3600" inputmode="numeric" />
+              </label>
+              <label class="field">
+                <span>Max gap after downtime (seconds)</span>
+                <input name="pollMaxGapSeconds" type="number" min="60" inputmode="numeric" />
+              </label>
+              <label class="field">
+                <span>Max emails per tick</span>
+                <input name="maxEmailsPerTick" type="number" min="1" max="1000" inputmode="numeric" />
+              </label>
+            </div>
+          </section>
+
+          <section class="settings-section">
+            <h2>Server</h2>
+            <p class="settings-desc">Listening address and the URL used in email links.</p>
+            <div class="settings-grid">
+              <label class="field">
+                <span>Host</span>
+                <input name="host" spellcheck="false" />
+              </label>
+              <label class="field">
+                <span>Port</span>
+                <input name="port" type="number" min="1" max="65535" inputmode="numeric" />
+              </label>
+              <label class="field field-wide">
+                <span>Base URL</span>
+                <input name="baseUrl" type="url" spellcheck="false" />
+              </label>
+            </div>
+            <p class="help">Host and port apply after restart. Base URL applies immediately.</p>
+            <p id="settings-restart-note" class="settings-note" hidden></p>
+            <p class="settings-meta">Database: <span id="settings-database"></span></p>
+          </section>
+
+          <section class="settings-section">
+            <h2>Access</h2>
+            <p class="settings-desc">Optional protection for the UI and API.</p>
+            <div class="settings-grid">
+              <label class="field">
+                <span>App password</span>
+                <input name="appPassword" type="password" autocomplete="new-password" />
+              </label>
+              <label class="field">
+                <span>API token</span>
+                <input name="apiToken" type="password" autocomplete="new-password" />
+              </label>
+            </div>
+            <div class="settings-checks">
+              <label id="settings-app-password-clear" class="check" hidden>
+                <input name="clearAppPassword" type="checkbox" />
+                <span>Remove app password</span>
+              </label>
+              <label id="settings-api-token-clear" class="check" hidden>
+                <input name="clearApiToken" type="checkbox" />
+                <span>Remove API token</span>
+              </label>
+            </div>
+            <p id="settings-access-note" class="settings-note"></p>
+            <p class="help">An API token is for scripts. Set an app password too so this UI stays accessible.</p>
+            <p class="help">Secrets are stored unencrypted in the local database. Use only on a trusted network.</p>
+          </section>
+
+          <div class="settings-actions">
+            <div class="settings-action-row">
+              <button id="settings-save" class="button primary" type="submit">Save settings</button>
+              <span id="settings-status" class="settings-status" role="status"></span>
+            </div>
+            <p id="settings-error" class="form-error" role="alert" hidden></p>
+          </div>
+        </form>
+      </div>
+    </main>
+
+    <footer class="colophon">
+      <span>Checks the newest 100 posts every <span id="interval-label">60</span> seconds.</span>
+    </footer>
+
+    <div id="toast" class="toast" role="status" hidden></div>
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>

@@ -1,0 +1,18 @@
+{
+  "name": "reddilert",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Self-hosted keyword alerts for new Reddit posts, delivered by email.",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/server.js",
+    "dev": "node --watch --env-file-if-exists=.env src/server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "nodemailer": "^10.6.1"
+  }
+}
