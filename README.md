@@ -20,6 +20,26 @@ small browser UI, and no bundler. Runs on your LAN at
   protection from the Settings tab; saved secrets are masked.
 - Optionally protects the UI/API with a password.
 
+## Contents
+
+- [What it does](#what-it-does)
+- [Requirements](#requirements)
+- [Quick start](#quick-start-all-platforms)
+- [Run on Windows](#run-on-windows), [macOS](#run-on-macos), or
+  [Linux](#run-on-linux)
+- [First-run setup](#first-run-setup)
+- [Run in the background](#run-in-the-background)
+- [Updating](#updating)
+- [Email providers](#email-which-service-should-i-use)
+- [Reddit access](#reddit-access-read-this)
+- [Polling](#how-polling-behaves)
+- [Configuration](#configuration)
+- [API](#api)
+- [Security](#security-and-lan-notes)
+- [Project layout](#project-layout)
+- [Development and tests](#development-and-tests)
+- [Troubleshooting](#troubleshooting)
+
 ## Requirements
 
 - **Node.js 24 or newer** (npm is included). The app uses the built-in
@@ -261,9 +281,9 @@ in place, so settings and alerts survive a reinstall.
 The installers record absolute paths to the repository and the `node`
 executable. After moving or renaming the folder, switching Node versions, or
 reinstalling Node, run `npm run background:install` again from the new location;
-it replaces the existing autostart entry with the new paths. On macOS use
-**Start at Login** in the menu; on Windows use **Start with Windows** in the
-tray menu.
+it replaces the existing autostart entry with the new paths. After
+reinstalling, verify that **Start at Login** (macOS) or **Start with Windows**
+(Windows) is still enabled.
 
 ### After an update
 
@@ -272,7 +292,7 @@ the macOS menu or Windows tray, or `systemctl --user restart reddilert` on
 Linux. A foreground `npm start` needs `Ctrl+C` and a fresh start. See
 [Updating](#updating).
 
-### Troubleshooting
+### Background app troubleshooting
 
 - **Port already in use** — another process, often an old foreground
   `npm start`, holds the port. Find it with `lsof -i :3000` on macOS/Linux or
@@ -336,7 +356,7 @@ account, and the From address must be the same Gmail address.
 | From | `Your Name <you@gmail.com>` |
 | SMTP host | `smtp.gmail.com` |
 | Port | `587` |
-| Use TLS | off |
+| Implicit TLS | off |
 | Username | `you@gmail.com` |
 | Password | your 16-character app password |
 
@@ -365,7 +385,7 @@ Configurations**; it depends on account type and data center.
 | Delivery | SMTP | SMTP |
 | From | the Zoho address (or an alias) | the domain address (or an alias) |
 | SMTP host | `smtp.zoho.com` or regional host | `smtppro.zoho.com` or regional host |
-| Port | `465` with TLS on, or `587` with TLS off | same |
+| Port | `465` with implicit TLS on, or `587` with it off | same |
 | Username | full Zoho address | full Zoho address |
 | Password | account password; app-specific password if 2FA | same |
 
@@ -383,8 +403,8 @@ both use the same SMTP fields:
 | Delivery | SMTP | SMTP |
 | From | any address you control | an address at your **verified** domain |
 | Host | `sandbox.smtp.mailtrap.io` | `live.smtp.mailtrap.io` |
-| Port | `2525` or `587` (or `465` with TLS) | `587` |
-| Use TLS | off for 2525/587; on for 465 | off (STARTTLS) |
+| Port | `2525` or `587` (or `465` with implicit TLS) | `587` |
+| Implicit TLS | off for 2525/587; on for 465 | off (STARTTLS) |
 | Username | sandbox username | `api` |
 | Password | sandbox password | Mailtrap API token |
 
@@ -396,17 +416,18 @@ The sandbox captures messages instead of delivering them. Use Email Sending for
 actual alerts. In both cases, save the settings, then use **Send test** (or
 **Test email** on an alert) to confirm delivery.
 
-If Gmail is not an option, use Zoho Mail or Brevo's SMTP relay (see the commented
-preset in `.env.example`), or Mailtrap Email Sending. Resend works too, but only
-after verifying a sending domain. The same SMTP values can still be supplied
-through `.env` if you prefer; Settings take precedence.
+If Gmail is not an option, use Zoho Mail or Brevo's SMTP relay (see the
+commented preset in [`.env.example`](.env.example)), or Mailtrap Email Sending.
+Resend works too, but only after verifying a sending domain. The same SMTP
+values can still be supplied through `.env` if you prefer; Settings take
+precedence.
 
 ## Reddit access: read this
 
 Reddit has tightened anonymous access. As of late 2026, `/r/<sub>/new.json` is
-frequently answered with HTTP 403 (confirmed on this network), and the official
-Data API expects approved OAuth credentials. Reddilert therefore defaults to a
-zero-credential fallback so it works immediately:
+frequently answered with HTTP 403, and the official Data API expects approved
+OAuth credentials. Reddilert therefore defaults to a zero-credential fallback
+so it works immediately:
 
 | `REDDIT_SOURCE` | What it does | Freshness |
 | --- | --- | --- |
@@ -429,7 +450,7 @@ Settings override the equivalent `.env` values.
 
 Use the **Offline fixture** source for a local demo. It expects
 `fixtures/reddit/<subreddit>.json` in Reddit listing format; the included
-`programming.json` shows the shape.
+[`programming.json`](fixtures/reddit/programming.json) shows the shape.
 
 ## How polling behaves
 
@@ -456,9 +477,9 @@ the app. The database path remains a startup setting because it is needed before
 the database can be opened.
 
 `.env` is optional: it supplies starting values, the database path, and the log
-level. See `.env.example` for a fully commented copy. If you never create a
-`.env`, the built-in defaults apply and everything else can be configured in the
-UI.
+level. See [`.env.example`](.env.example) for a fully commented copy. If you
+never create a `.env`, the built-in defaults apply and everything else can be
+configured in the UI.
 
 The table below lists the environment fallback for each setting. Fields marked
 with an asterisk are also editable in Settings.
@@ -474,7 +495,7 @@ with an asterisk are also editable in Settings.
 | `REDDIT_SOURCE` * | `auto` | `auto`, `oauth`, `arctic`, `public`, `fixture` |
 | `REDDIT_CLIENT_ID` / `_SECRET` * | empty | OAuth credentials |
 | `REDDIT_USER_AGENT` * | Reddilert UA | Identify your requests |
-| `FIXTURE_DIR` | `./fixtures/reddit` | Replay JSON directory for `REDDIT_SOURCE=fixture` |
+| `FIXTURE_DIR` * | `./fixtures/reddit` | Replay JSON directory for `REDDIT_SOURCE=fixture` |
 | `REDDIT_MIN_INTERVAL_MS` * | 5000 Arctic / 6000 public / 1000 OAuth | Request spacing |
 | `POLL_TICK_SECONDS` * | `15` | Worker wake-up interval |
 | `SUBSCRIPTION_INTERVAL_SECONDS` * | `60` | Minimum time between checks per alert |
@@ -490,14 +511,15 @@ Limits: at most 50 alerts, 20 keywords per alert, 64 characters per keyword.
 Secrets entered in Settings are stored unencrypted in `data/reddilert.db`.
 Protect the sensitive files: use `chmod 600 .env`, and note that Reddilert
 creates `data/` with mode `0700` and `data/reddilert.db` (plus its `-wal` and
-`-shm` files) with mode `0600`. The macOS LaunchAgent uses umask `077` (decimal
-`63`) and the Linux unit uses `UMask=0077`, so other files created by the
+`-shm` files) with mode `0600`. The macOS LaunchAgent uses umask `077` and the
+Linux unit uses `UMask=0077`, so other files created by the
 background server are private too.
 
 ## API
 
 The browser UI uses the same JSON API. It is available at `/api`; `GET
-/healthz` is unauthenticated for monitoring.
+/healthz` requires no credentials. Without an app password or API token it is
+loopback-only, like the rest of the app.
 
 ```sh
 # List alerts and runtime status
@@ -526,10 +548,10 @@ or use the browser's login prompt. If an API token is set, send
 Read and update settings:
 
 ```sh
-# Saved settings (secrets are masked)
+# Saved settings (nested view; secrets are masked)
 curl -s http://localhost:3000/api/settings
 
-# Update settings (full form payload; blank secret fields keep saved values)
+# Update settings (flat form payload; blank secrets keep saved values)
 curl -s -X PUT http://localhost:3000/api/settings \
   -H 'Content-Type: application/json' -d @settings.json
 
@@ -538,11 +560,17 @@ curl -s -X POST http://localhost:3000/api/settings/test-email \
   -H 'Content-Type: application/json' -d '{"to":"you@example.com"}'
 ```
 
+`GET /api/settings` returns a nested, masked view. `PUT` expects the flat fields
+the Settings tab submits (see `readSettingsForm()` in
+[`public/app.js`](public/app.js)), not that view. The numeric fields are
+required; blank secret fields keep their saved values, and `clearSmtpPass`,
+`clearRedditClientSecret`, `clearAppPassword`, and `clearApiToken` remove them.
+
 ## Security and LAN notes
 
 The app is designed for a trusted home LAN. Without an app password and an API
-token, only loopback clients are accepted (apart from the read-only `/healthz`
-health check), so unauthenticated access is limited to this machine.
+token, only loopback clients are accepted, so unauthenticated access is limited
+to this machine.
 
 - There is no HTTPS. Use this on a trusted home LAN only. Do not port-forward it
   to the internet; if you need remote access, put it behind a reverse proxy with
@@ -577,6 +605,8 @@ health check), so unauthenticated access is limited to this machine.
 | `src/db.js` | SQLite schema and queries |
 | `src/settings.js` | Settings validation, persistence, live runtime updates |
 | `public/` | HTML, CSS, and browser JavaScript; no build step |
+| `scripts/` | Background installers and platform menu bar/tray helpers |
+| `docs/` | README demo GIF |
 | `test/` | Node test runner files; no network needed |
 | `fixtures/reddit/` | Offline Reddit listing fixtures |
 | `data/` | Generated SQLite database and secrets; ignored by Git |
