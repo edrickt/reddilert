@@ -17,6 +17,7 @@ async function main() {
   const logger = createLogger(config.logLevel);
   const db = openDb(config.databasePath);
 
+  let storedSettingsRejected = false;
   try {
     const stored = loadStoredSettings(db);
     if (stored) {
@@ -26,9 +27,26 @@ async function main() {
       logger.info('Loaded settings from the database.');
     }
   } catch (error) {
+    storedSettingsRejected = true;
     logger.warn(`Saved settings ignored: ${error.message}`);
   }
   assertValidConfig(config);
+
+  // Losing the saved settings also loses the saved app password. The fallback
+  // configuration may then bind to a LAN interface with no authentication at
+  // all, so refuse to expose it: localhost access still works for fixing the
+  // settings in the UI.
+  if (
+    storedSettingsRejected &&
+    !config.appPassword &&
+    !config.apiToken &&
+    !['127.0.0.1', 'localhost', '::1'].includes(config.host)
+  ) {
+    logger.warn(
+      'Saved settings could not be loaded and the fallback configuration has no app password or API token; binding to 127.0.0.1 so the app is not exposed unauthenticated.',
+    );
+    config.host = '127.0.0.1';
+  }
 
   const mailer = createMailerManager(config, logger);
   const fetcher = createRedditFetcherManager(config, logger);

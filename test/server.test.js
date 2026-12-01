@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
 import net from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { openDb } from '../src/db.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SERVER_PATH = fileURLToPath(new URL('../src/server.js', import.meta.url));
@@ -152,6 +156,33 @@ test('the startup banner ignores LOG_LEVEL so supervisors can detect readiness',
     server.child,
     server.output,
     new RegExp(`Local: http://localhost:${port}`),
+    5000,
+  );
+
+  server.child.kill('SIGTERM');
+  const { code } = await waitForExit(server.child, 5000);
+  assert.equal(code, 0);
+});
+
+test('refuses to expose the app when saved settings cannot be loaded', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'reddilert-boot-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  // A corrupt settings row makes server.js discard every saved setting, which
+  // also discards the saved app password.
+  const dbPath = path.join(dir, 'reddilert.db');
+  const db = openDb(dbPath);
+  db.setSetting('app', '{not json', 0);
+  db.close();
+
+  const port = await getFreePort();
+  const server = startServer(t, port, { DATABASE_PATH: dbPath, HOST: '0.0.0.0' });
+
+  await waitForOutput(server.child, server.output, /binding to 127\.0\.0\.1/i, 5000);
+  await waitForOutput(
+    server.child,
+    server.output,
+    new RegExp(`Listening on 127\\.0\\.0\\.1:${port}`),
     5000,
   );
 
