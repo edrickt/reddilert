@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SERVER_PATH = fileURLToPath(new URL('../src/server.js', import.meta.url));
 
-function startServer(t, port) {
+function startServer(t, port, envOverrides = {}) {
   const child = spawn(process.execPath, [SERVER_PATH], {
     cwd: ROOT,
     env: {
@@ -17,6 +17,7 @@ function startServer(t, port) {
       DATABASE_PATH: ':memory:',
       EMAIL_DRIVER: 'console',
       REDDIT_SOURCE: 'fixture',
+      ...envOverrides,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -138,5 +139,23 @@ test('listens and exits cleanly on SIGTERM', async (t) => {
   const { code, signal } = await waitForExit(server.child, 5000);
 
   assert.equal(signal, null);
+  assert.equal(code, 0);
+});
+
+test('the startup banner ignores LOG_LEVEL so supervisors can detect readiness', async (t) => {
+  const port = await getFreePort();
+  const server = startServer(t, port, { LOG_LEVEL: 'error' });
+
+  // The macOS menu bar app and the Windows tray poll the output for this line
+  // before reporting the server healthy; suppressing it kills a healthy server.
+  await waitForOutput(
+    server.child,
+    server.output,
+    new RegExp(`Local: http://localhost:${port}`),
+    5000,
+  );
+
+  server.child.kill('SIGTERM');
+  const { code } = await waitForExit(server.child, 5000);
   assert.equal(code, 0);
 });

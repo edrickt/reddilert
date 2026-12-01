@@ -85,8 +85,10 @@ async function main() {
   });
 
   app.server.listen(config.port, config.host, () => {
-    logger.info(`Listening on ${config.host}:${config.port}`);
-    logger.info(`Local: http://localhost:${config.port}`);
+    // Emitted regardless of LOG_LEVEL: the menu bar and tray helpers wait for
+    // these two lines before reporting the server as healthy.
+    logger.always(`Listening on ${config.host}:${config.port}`);
+    logger.always(`Local: http://localhost:${config.port}`);
     if (!['127.0.0.1', 'localhost', '::1'].includes(config.host)) {
       for (const addresses of Object.values(os.networkInterfaces())) {
         for (const address of addresses ?? []) {
