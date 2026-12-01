@@ -323,10 +323,10 @@ while ((Get-Date) -lt $startDeadline) {
 }
 
 if ($newTrayPid -le 0) {
-    Write-Warning 'The tray was launched but did not report a PID within 15 seconds. Check the log and try again.'
+    Fail ('the tray was launched but did not report a PID within 15 seconds, so nothing is running. Check ' + $serverLog + ' and run the installer again.')
 }
 elseif (-not (Get-Process -Id $newTrayPid -ErrorAction SilentlyContinue)) {
-    Write-Warning ('The tray process ' + $newTrayPid + ' exited immediately. Another Reddilert tray may already be running.')
+    Fail ('the tray process ' + $newTrayPid + ' exited immediately, so nothing is running. Another Reddilert tray may already be running; stop it and run the installer again.')
 }
 
 Write-Host ''
