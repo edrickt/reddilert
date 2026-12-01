@@ -103,6 +103,7 @@ const ui = {
 let loadSequence = 0;
 let matchSequence = 0;
 let toastTimer;
+let refreshing = false;
 
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const narrowLayout = window.matchMedia('(max-width: 980px)');
@@ -149,9 +150,9 @@ function formatRelative(unixSeconds) {
   if (!unixSeconds) return 'never';
   const diff = Math.max(0, currentUnix() - unixSeconds);
   if (diff < 45) return 'just now';
-  if (diff < 3600) return `${Math.max(1, Math.round(diff / 60))}m ago`;
-  if (diff < 86400) return `${Math.max(1, Math.round(diff / 3600))}h ago`;
-  if (diff < 30 * 86400) return `${Math.max(1, Math.round(diff / 86400))}d ago`;
+  if (diff < 3600) return `${Math.max(1, Math.floor(diff / 60))}m ago`;
+  if (diff < 86400) return `${Math.max(1, Math.floor(diff / 3600))}h ago`;
+  if (diff < 30 * 86400) return `${Math.max(1, Math.floor(diff / 86400))}d ago`;
   return dateFormatter.format(new Date(unixSeconds * 1000));
 }
 
@@ -232,8 +233,8 @@ function hideFormError() {
   els.formError.hidden = true;
 }
 
-async function api(path, { method = 'GET', body } = {}) {
-  const init = { method, headers: {}, signal: AbortSignal.timeout(15_000) };
+async function api(path, { method = 'GET', body, timeoutMs = 15_000 } = {}) {
+  const init = { method, headers: {}, signal: AbortSignal.timeout(timeoutMs) };
   if (body !== undefined) {
     init.headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(body);
@@ -775,13 +776,20 @@ async function loadState({ quiet = false, refreshMatches = false } = {}) {
 }
 
 async function refreshAll() {
-  if (els.refreshButton.disabled) return;
+  // Re-entrancy is tracked separately from the header button, so the in-content
+  // retry buttons are not swallowed by a disabled state they never set.
+  if (refreshing) return;
+  refreshing = true;
   els.refreshButton.disabled = true;
   els.refreshLabel.textContent = 'Refreshing';
-  await loadState({ quiet: false });
-  if (ui.selectedId) await fetchMatches(ui.selectedId, { quiet: true });
-  els.refreshButton.disabled = false;
-  els.refreshLabel.textContent = 'Refresh';
+  try {
+    await loadState({ quiet: false });
+    if (ui.selectedId) await fetchMatches(ui.selectedId, { quiet: true });
+  } finally {
+    refreshing = false;
+    els.refreshButton.disabled = false;
+    els.refreshLabel.textContent = 'Refresh';
+  }
 }
 
 async function handleAction(action) {
@@ -806,7 +814,12 @@ async function handleAction(action) {
 
   try {
     if (action === 'check') {
-      const payload = await api(`/api/subscriptions/${subscription.id}/check`, { method: 'POST' });
+      // A manual check is serialised behind the scheduled poll on the server, so
+      // it can legitimately take longer than an ordinary request.
+      const payload = await api(`/api/subscriptions/${subscription.id}/check`, {
+        method: 'POST',
+        timeoutMs: 60_000,
+      });
       const result = payload.result;
       await loadState({ quiet: true });
       if (result.error) {
@@ -1123,6 +1136,7 @@ async function testSettingsEmail() {
 }
 
 function setView(view) {
+  const previous = ui.view;
   ui.view = view === 'settings' ? 'settings' : 'alerts';
   document.body.dataset.view = ui.view;
   els.alertsView.hidden = ui.view !== 'alerts';
@@ -1141,6 +1155,9 @@ function setView(view) {
     if (!ui.settingsLoaded && !ui.settingsLoading) loadSettings();
   } else {
     renderDetail();
+    // Polling stops while Settings is open, so returning to Alerts refreshes
+    // instead of waiting up to 30s for the next tick.
+    if (previous === 'settings') loadState({ quiet: true });
   }
 
   window.scrollTo(0, 0);
