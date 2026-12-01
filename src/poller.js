@@ -34,7 +34,16 @@ export function createPoller({ db, config, fetchPosts, mailer, now = Date.now, l
 
   async function pollSubscription(subscription, { cache, budget }) {
     const current = nowSeconds();
-    const cutoff = Math.max(current - config.poll.maxGapSeconds, subscription.createdAt);
+    // A max gap shorter than the check interval would skip every post created
+    // between two checks and silently stop all alerts, so the eligibility window
+    // is never allowed to narrow below the recent check history.
+    const cutoff = Math.max(
+      Math.min(
+        current - config.poll.maxGapSeconds,
+        current - 2 * config.poll.intervalSeconds,
+      ),
+      subscription.createdAt,
+    );
     let fetched = 0;
     let matches = 0;
     let emailsSent = 0;

@@ -49,7 +49,7 @@ with an asterisk are also editable in Settings.
 | `REDDIT_MIN_INTERVAL_MS` * | 5000 Arctic / 6000 public / 1000 OAuth | Request spacing |
 | `POLL_TICK_SECONDS` * | `15` | Worker wake-up interval |
 | `SUBSCRIPTION_INTERVAL_SECONDS` * | `60` | Minimum time between checks per alert |
-| `POLL_MAX_GAP_SECONDS` * | `21600` | Outage/backlog guard |
+| `POLL_MAX_GAP_SECONDS` * | `21600` | Outage/backlog guard; must be at least `SUBSCRIPTION_INTERVAL_SECONDS` |
 | `MAX_EMAILS_PER_TICK` * | `25` | Email attempt cap |
 | `EMAIL_DRIVER` * | `console` | `console` or `smtp` |
 | `EMAIL_FROM` * | `Reddilert <alerts@example.com>` | From address; must be allowed by provider |
@@ -69,7 +69,11 @@ At most 50 alerts, 20 keywords per alert, 64 characters per keyword.
 - Only posts created after the alert was created are eligible to email. The
   first check therefore establishes a baseline instead of sending a backlog.
 - If the worker was down longer than `POLL_MAX_GAP_SECONDS` (6 hours), older
-  posts are skipped instead of flooding your inbox.
+  posts are skipped instead of flooding your inbox. Keep this value at least as
+  large as `SUBSCRIPTION_INTERVAL_SECONDS`: a shorter gap would skip every post
+  created between two checks, so alerts stop arriving. The Settings tab rejects
+  that combination; when it is set through `.env`, the eligibility window is
+  widened to twice the check interval so alerts never starve.
 - Each post is emailed at most once per alert. Failed sends are recorded and
   shown in the UI, but not retried automatically (to avoid duplicates).
 - `MAX_EMAILS_PER_TICK` caps email attempts per poll cycle (25 by default).

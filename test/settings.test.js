@@ -463,6 +463,33 @@ test('assertValidConfig enforces SMTP TLS and port combinations', () => {
   assert.doesNotThrow(() => assertValidConfig(smtpConfig(587, false)));
 });
 
+test('settings updates reject a max gap shorter than the check interval', (t) => {
+  // Boot-time validation stays permissive: a configuration saved by an older
+  // build must not stop the app from loading (server.js would otherwise discard
+  // every saved setting, including the app password). The poller floors the
+  // window instead, and only new saves are rejected.
+  const permissive = loadConfig({
+    DATABASE_PATH: ':memory:',
+    SUBSCRIPTION_INTERVAL_SECONDS: '3600',
+    POLL_MAX_GAP_SECONDS: '60',
+  });
+  assert.doesNotThrow(() => assertValidConfig(permissive));
+
+  const { service } = makeHarness(t);
+  assert.throws(
+    () =>
+      service.update(
+        settingsInput({ subscriptionIntervalSeconds: '3600', pollMaxGapSeconds: '60' }),
+      ),
+    /Max gap must be at least the check interval/,
+  );
+
+  const result = service.update(
+    settingsInput({ subscriptionIntervalSeconds: '3600', pollMaxGapSeconds: '3600' }),
+  );
+  assert.equal(result.settings.poll.maxGapSeconds, 3600);
+});
+
 test('settings updates enforce SMTP TLS and port combinations', (t) => {
   const { db, service } = makeHarness(t);
 

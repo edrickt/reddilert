@@ -290,6 +290,14 @@ export function createSettingsService({
       );
     }
 
+    if (
+      settings.poll.maxGapSeconds < settings.poll.intervalSeconds
+    ) {
+      throw new Error(
+        'Max gap must be at least the check interval; a smaller gap skips the posts created between two checks.',
+      );
+    }
+
     const candidate = configFromSettings(config, settings);
     assertValidConfig(candidate);
 

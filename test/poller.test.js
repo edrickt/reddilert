@@ -288,3 +288,35 @@ test('a failed fetch is retried by the next subscription in the same tick', asyn
   );
   assert.equal(harness.db.getSubscription(second.id).lastError, null);
 });
+
+test('a max gap shorter than the check interval does not starve alerts', async (t) => {
+  const harness = makeHarness(t, {
+    SUBSCRIPTION_INTERVAL_SECONDS: '3600',
+    POLL_MAX_GAP_SECONDS: '60',
+  });
+
+  // The alert predates the post, so only the max gap could exclude it.
+  const subscription = harness.db.createSubscription({
+    subreddit: 'programming',
+    keywords: ['rust'],
+    matchMode: 'any',
+    email: 'me@example.com',
+    createdAt: START_SECONDS - DAY_SECONDS,
+  });
+
+  harness.state.posts = [
+    {
+      id: 'between-checks',
+      title: 'rust in the wild',
+      selftext: '',
+      author: 'someone',
+      permalink: '/r/programming/comments/between-checks/',
+      createdUtc: START_SECONDS - 600,
+      subreddit: 'programming',
+    },
+  ];
+
+  const result = await harness.poller.checkSubscription(subscription.id);
+  assert.equal(result.matches, 1);
+  assert.equal(harness.state.sent.length, 1);
+});
