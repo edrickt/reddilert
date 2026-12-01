@@ -46,10 +46,12 @@ Linux has no tray icon. Use systemctl and journalctl:
 EOF
 }
 
-# Render a value that systemd uses whole, such as WorkingDirectory=. Quote it
-# so spaces stay part of one value, escape the backslash and double quote for
-# systemd's C-style parsing, and double % so specifier expansion leaves it
-# literal.
+# Render a value that systemd uses whole, such as WorkingDirectory=. systemd
+# does NOT unquote path settings: config_parse_working_directory() passes the
+# value straight to path_simplify_and_warn(), so surrounding quotes become part
+# of the path and the unit fails to load as "not absolute". The value runs to
+# the end of the line and is trimmed, so inner spaces are safe while a leading
+# or trailing space is not. Double % so specifier expansion leaves it literal.
 systemd_path_value() {
   local value=$1
   case $value in
@@ -58,18 +60,17 @@ systemd_path_value() {
       ;;
   esac
   case $value in
-    *[[:space:]])
-      die "cannot represent a path ending in whitespace: $value"
+    [[:space:]]* | *[[:space:]])
+      die "cannot represent a path starting or ending with whitespace: $value"
       ;;
   esac
-  value=${value//\\/\\\\}
-  value=${value//\"/\\\"}
   value=${value//%/%%}
-  printf '"%s"' "$value"
+  printf '%s' "$value"
 }
 
 # Escape one ExecStart= argument: quote it for systemd's command line parser,
-# then escape specifiers (%%) and variable expansion ($$). Escaping the
+# then escape specifiers (%%) and variable expansion ($$); the $$ replacement
+# must itself be escaped or bash substitutes its own PID. Escaping the
 # backslash and double quote keeps the argument intact as a single token.
 systemd_exec_arg() {
   local value=$1
@@ -80,7 +81,7 @@ systemd_exec_arg() {
   esac
   value=${value//\\/\\\\}
   value=${value//\"/\\\"}
-  value=${value//\$/$$}
+  value=${value//\$/\$\$}
   value=${value//%/%%}
   printf '"%s"' "$value"
 }
@@ -177,11 +178,15 @@ Run this first:
   unit_dir="$HOME/.config/systemd/user"
   unit_path="$unit_dir/reddilert.service"
 
-  local exec_start unit_content
+  local exec_start unit_content working_directory
+  # Resolve the working directory before the argument list: inside `$( )` a die
+  # would only exit the inner subshell and leave an empty WorkingDirectory, so
+  # the server would start in $HOME with a fresh database.
+  working_directory=$(systemd_path_value "$repo_root")
   exec_start="$(systemd_exec_arg "$node_bin") $(systemd_exec_arg '--env-file-if-exists=.env') $(systemd_exec_arg 'src/server.js')"
   unit_content=$(render_unit \
     "$script_dir/linux/$UNIT_TEMPLATE_NAME" \
-    "$(systemd_path_value "$repo_root")" \
+    "$working_directory" \
     "$exec_start")
 
   # Diagnostic path used to inspect the escaping without touching systemd.
