@@ -33,9 +33,6 @@ small browser UI, and no bundler. Runs on your LAN at
 - A mailbox with SMTP access if you want real email alerts. Console mode works
   with no email account.
 
-The repository is private. If you clone it on another machine, authenticate to
-GitHub first (`gh auth login`, Git Credential Manager, or your SSH key).
-
 ## Quick start (all platforms)
 
 With GitHub CLI:
