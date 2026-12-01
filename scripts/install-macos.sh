@@ -34,6 +34,14 @@ fail() {
   exit 1
 }
 
+# pgrep/pkill -f match an extended regular expression, so a home directory
+# containing a metacharacter (+, [, ., $) would break the match or make pkill
+# hit unrelated processes. Escape the pattern to match literally.
+escape_ere() {
+  printf '%s' "$1" | sed 's/[][\\.^$*+?(){}|]/\\&/g'
+}
+APP_PATTERN="$(escape_ere "$APP/Contents/MacOS/Reddilert")"
+
 [[ "$(uname -s)" == "Darwin" ]] || fail "install-macos.sh only runs on macOS."
 
 command -v node >/dev/null 2>&1 || fail "node not found in PATH. Install Node.js 24 or newer."
@@ -125,13 +133,13 @@ if [[ "$START" -eq 1 ]]; then
   # Let any previously running copy release the single-instance lock before
   # launchd starts the fresh one; otherwise the new copy would immediately quit.
   for _ in $(seq 1 40); do
-    pgrep -f "$APP/Contents/MacOS/Reddilert" >/dev/null 2>&1 || break
+    pgrep -f "$APP_PATTERN" >/dev/null 2>&1 || break
     sleep 0.25
   done
-  if pgrep -f "$APP/Contents/MacOS/Reddilert" >/dev/null 2>&1; then
-    pkill -TERM -f "$APP/Contents/MacOS/Reddilert" >/dev/null 2>&1 || true
+  if pgrep -f "$APP_PATTERN" >/dev/null 2>&1; then
+    pkill -TERM -f "$APP_PATTERN" >/dev/null 2>&1 || true
     for _ in $(seq 1 40); do
-      pgrep -f "$APP/Contents/MacOS/Reddilert" >/dev/null 2>&1 || break
+      pgrep -f "$APP_PATTERN" >/dev/null 2>&1 || break
       sleep 0.25
     done
   fi
