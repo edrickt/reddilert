@@ -491,6 +491,34 @@ test('rejects cross-site state-changing API requests', async (t) => {
   assert.equal(mailer.tests.length, 0);
 });
 
+test('accepts state-changing requests proxied under the configured Base URL', async (t) => {
+  const { baseUrl, checks } = await startApp(t, {
+    BASE_URL: 'http://alerts.example.test:3000',
+  });
+
+  // A reverse proxy that does not preserve the Host header sends its own
+  // upstream host while the browser still reports the public Base URL as Origin.
+  const created = await request(baseUrl, '/api/subscriptions', {
+    method: 'POST',
+    body: {
+      subreddit: 'programming',
+      keywords: 'rust',
+      email: 'me@example.com',
+      matchMode: 'any',
+    },
+    headers: { Origin: 'http://alerts.example.test:3000' },
+  });
+  assert.equal(created.status, 201);
+
+  const id = created.body.subscription.id;
+  const check = await request(baseUrl, `/api/subscriptions/${id}/check`, {
+    method: 'POST',
+    headers: { Origin: 'http://alerts.example.test:3000' },
+  });
+  assert.equal(check.status, 200);
+  assert.deepEqual(checks, [id]);
+});
+
 test('throttles test email sends per app', async (t) => {
   const { baseUrl, mailer } = await startApp(t);
 

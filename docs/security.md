@@ -13,6 +13,11 @@ to this machine.
 - There is no HTTPS. Use this on a trusted home LAN only. Do not port-forward it
   to the internet; if you need remote access, put it behind a reverse proxy with
   TLS and authentication (Tailscale/WireGuard is a simpler option).
+- State-changing requests are rejected unless the browser's `Origin` matches the
+  request's `Host` header or the saved **Base URL**. A reverse proxy that
+  rewrites the upstream `Host` header therefore needs **Base URL** set to the
+  public address (for example `https://alerts.example.com`), which first-run
+  setup already asks for.
 
 ## Authentication
 

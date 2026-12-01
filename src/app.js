@@ -62,7 +62,7 @@ function isAuthorized(req, config) {
   return false;
 }
 
-function validateRequestOrigin(req) {
+function validateRequestOrigin(req, config) {
   if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return;
   const fetchSite = req.headers['sec-fetch-site'];
   if (fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none') {
@@ -72,12 +72,22 @@ function validateRequestOrigin(req) {
   if (origin === undefined) return;
   let originHost;
   try {
-    originHost = new URL(origin).host;
+    originHost = new URL(origin).host.toLowerCase();
   } catch {
     throw new HttpError(403, 'Cross-site requests are not allowed.');
   }
-  const requestHost = String(req.headers.host ?? '').toLowerCase();
-  if (!originHost || originHost.toLowerCase() !== requestHost) {
+  if (!originHost) throw new HttpError(403, 'Cross-site requests are not allowed.');
+
+  // Accept the request's own Host and the configured Base URL. A reverse proxy
+  // that does not preserve the upstream Host header makes the two differ for a
+  // legitimate same-origin request, which would otherwise 403 every write.
+  const accepted = new Set([String(req.headers.host ?? '').toLowerCase()]);
+  try {
+    accepted.add(new URL(config.baseUrl).host.toLowerCase());
+  } catch {
+    // assertValidConfig already rejects an unparsable Base URL.
+  }
+  if (!accepted.has(originHost)) {
     throw new HttpError(403, 'Cross-site requests are not allowed.');
   }
 }
@@ -417,7 +427,7 @@ export function createApp({ config, db, poller, mailer, settingsService, logger,
       }
 
       if (url.pathname.startsWith('/api/')) {
-        validateRequestOrigin(req);
+        validateRequestOrigin(req, config);
         await handleApi(req, res, url);
         return;
       }
