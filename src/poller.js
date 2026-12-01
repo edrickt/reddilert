@@ -14,8 +14,10 @@ function matchPost(subscription, post) {
 
 export function createPoller({ db, config, fetchPosts, mailer, now = Date.now, log }) {
   let running = false;
-  const retentionSeconds = Math.max(RETENTION_SECONDS, config.poll.maxGapSeconds);
   const pollChains = new Map();
+
+  // Read the gap from the live config: the settings service mutates it in place.
+  const retentionSeconds = () => Math.max(RETENTION_SECONDS, config.poll.maxGapSeconds);
 
   const nowSeconds = () => Math.floor(now() / 1000);
 
@@ -62,11 +64,16 @@ export function createPoller({ db, config, fetchPosts, mailer, now = Date.now, l
       }
       const posts = await cache.get(cacheKey);
       fetched = posts.length;
+      const retentionCutoff = current - retentionSeconds();
 
       for (const post of posts) {
         if (!post.id || db.hasSeen(subscription.id, post.id)) continue;
 
         const createdUtc = Number(post.createdUtc) || 0;
+        // pruneSeen() deletes rows older than the retention window at the end of
+        // this same cycle, so recording them here would be pure write churn on a
+        // slow subreddit whose newest posts are already that old.
+        if (createdUtc > 0 && createdUtc < retentionCutoff) continue;
         const isEligible = createdUtc >= cutoff;
         const { isMatch, keywords } = isEligible
           ? matchPost(subscription, post)
@@ -155,7 +162,7 @@ export function createPoller({ db, config, fetchPosts, mailer, now = Date.now, l
         results.push(await enqueuePoll(subscription, { cache, budget }));
       }
 
-      db.pruneSeen(current - retentionSeconds);
+      db.pruneSeen(current - retentionSeconds());
 
       const emailsSent = results.reduce((total, result) => total + result.emailsSent, 0);
       if (results.length > 0 || emailsSent > 0) {
@@ -176,7 +183,7 @@ export function createPoller({ db, config, fetchPosts, mailer, now = Date.now, l
       cache: new Map(),
       budget: { remaining: config.poll.maxEmailsPerTick },
     });
-    db.pruneSeen(nowSeconds() - retentionSeconds);
+    db.pruneSeen(nowSeconds() - retentionSeconds());
     return result;
   }
 

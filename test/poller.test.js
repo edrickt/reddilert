@@ -320,3 +320,94 @@ test('a max gap shorter than the check interval does not starve alerts', async (
   assert.equal(result.matches, 1);
   assert.equal(harness.state.sent.length, 1);
 });
+
+test('retention window follows the live max gap setting', async (t) => {
+  const config = loadConfig({
+    DATABASE_PATH: ':memory:',
+    EMAIL_DRIVER: 'console',
+    REDDIT_SOURCE: 'fixture',
+    POLL_MAX_GAP_SECONDS: String(40 * DAY_SECONDS),
+  });
+  const db = openDb(':memory:');
+  t.after(() => db.close());
+
+  const pruned = [];
+  const wrapped = {
+    ...db,
+    pruneSeen(beforeSeconds) {
+      pruned.push(beforeSeconds);
+      return db.pruneSeen(beforeSeconds);
+    },
+  };
+  const poller = createPoller({
+    db: wrapped,
+    config,
+    fetchPosts: async () => [],
+    mailer: { async sendAlert() {} },
+    now: () => START_MS,
+    log: silentLog,
+  });
+
+  await poller.tick();
+  assert.equal(pruned.at(-1), START_SECONDS - 40 * DAY_SECONDS);
+
+  // settings.update() mutates the config object in place; the retention window
+  // it implies must follow without a restart.
+  config.poll.maxGapSeconds = 100 * DAY_SECONDS;
+  await poller.tick();
+  assert.equal(pruned.at(-1), START_SECONDS - 100 * DAY_SECONDS);
+});
+
+test('posts already outside the retention window are never recorded', async (t) => {
+  const config = loadConfig({
+    DATABASE_PATH: ':memory:',
+    EMAIL_DRIVER: 'console',
+    REDDIT_SOURCE: 'fixture',
+  });
+  const db = openDb(':memory:');
+  t.after(() => db.close());
+
+  let inserts = 0;
+  const wrapped = {
+    ...db,
+    insertSeen(row) {
+      inserts += 1;
+      return db.insertSeen(row);
+    },
+  };
+  const ancient = {
+    id: 'ancient',
+    title: 'old news',
+    selftext: '',
+    author: 'someone',
+    permalink: '/r/programming/comments/ancient/',
+    createdUtc: START_SECONDS - 40 * DAY_SECONDS,
+    subreddit: 'programming',
+  };
+  const recent = {
+    ...ancient,
+    id: 'recent',
+    createdUtc: START_SECONDS - 3600,
+  };
+  const poller = createPoller({
+    db: wrapped,
+    config,
+    fetchPosts: async () => [recent, ancient],
+    mailer: { async sendAlert() {} },
+    now: () => START_MS,
+    log: silentLog,
+  });
+  db.createSubscription({
+    subreddit: 'programming',
+    keywords: ['rust'],
+    matchMode: 'any',
+    email: 'me@example.com',
+    createdAt: START_SECONDS,
+  });
+
+  await poller.tick();
+  assert.equal(inserts, 1, 'only the post inside the retention window is stored');
+
+  await poller.tick();
+  assert.equal(inserts, 1, 'the ancient post is not re-inserted and pruned every tick');
+});
