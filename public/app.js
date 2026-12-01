@@ -76,6 +76,11 @@ const els = {
   settingsDatabase: $('#settings-database'),
   settingsRestartNote: $('#settings-restart-note'),
   settingsAccessNote: $('#settings-access-note'),
+  loginView: $('#login-view'),
+  loginForm: $('#login-form'),
+  loginError: $('#login-error'),
+  loginSubmit: $('#login-submit'),
+  signOutButton: $('#sign-out-button'),
   toast: $('#toast'),
 };
 
@@ -98,6 +103,8 @@ const ui = {
   settingsLoaded: false,
   settingsLoading: false,
   settingsLocked: false,
+  authenticated: false,
+  passwordRequired: false,
 };
 
 let loadSequence = 0;
@@ -195,6 +202,24 @@ function describeLoadFailure(message) {
   return 'Error';
 }
 
+function showLogin(message = '') {
+  ui.authenticated = false;
+  document.body.dataset.auth = 'out';
+  els.loginView.hidden = false;
+  els.signOutButton.hidden = true;
+  if (message) setLiveText(els.loginError, message);
+  else els.loginError.hidden = true;
+  els.loginForm.elements.password.focus({ preventScroll: true });
+}
+
+function showApp() {
+  ui.authenticated = true;
+  document.body.dataset.auth = 'in';
+  els.loginView.hidden = true;
+  els.loginError.hidden = true;
+  els.signOutButton.hidden = !ui.passwordRequired;
+}
+
 function setSync(text, state = 'ok') {
   els.syncText.textContent = text;
   els.syncStatus.classList.toggle('is-error', state === 'error');
@@ -246,10 +271,12 @@ async function api(path, { method = 'GET', body, timeoutMs = 15_000 } = {}) {
     response = await fetch(path, init);
     text = await response.text();
   } catch (error) {
-    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
-      throw new Error('The server took too long to respond.');
-    }
-    throw new Error('Could not reach the Reddilert server.');
+    const failure =
+      error?.name === 'TimeoutError' || error?.name === 'AbortError'
+        ? new Error('The server took too long to respond.')
+        : new Error('Could not reach the Reddilert server.');
+    failure.status = 0;
+    throw failure;
   }
 
   let payload = null;
@@ -261,7 +288,9 @@ async function api(path, { method = 'GET', body, timeoutMs = 15_000 } = {}) {
     }
   }
   if (!response.ok) {
-    throw new Error(payload?.error || `Request failed (HTTP ${response.status}).`);
+    const failure = new Error(payload?.error || `Request failed (HTTP ${response.status}).`);
+    failure.status = response.status;
+    throw failure;
   }
   return payload;
 }
@@ -767,6 +796,12 @@ async function loadState({ quiet = false, refreshMatches = false } = {}) {
   } catch (error) {
     if (request !== loadSequence) return;
     ui.loading = false;
+    if (error.status === 401) {
+      ui.subscriptions = [];
+      ui.selectedId = null;
+      showLogin('Your session has ended. Sign in again.');
+      return;
+    }
     ui.loadError = error.message;
     setSync(describeLoadFailure(error.message), 'error');
     renderWatchlist();
@@ -1157,7 +1192,7 @@ function setView(view) {
     renderDetail();
     // Polling stops while Settings is open, so returning to Alerts refreshes
     // instead of waiting up to 30s for the next tick.
-    if (previous === 'settings') loadState({ quiet: true });
+    if (previous === 'settings' && ui.authenticated) loadState({ quiet: true });
   }
 
   window.scrollTo(0, 0);
@@ -1280,14 +1315,81 @@ document.addEventListener('keydown', (event) => {
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && ui.view === 'alerts' && !ui.settingsLocked) loadState({ quiet: true });
+  if (!document.hidden && ui.authenticated && ui.view === 'alerts' && !ui.settingsLocked) {
+    loadState({ quiet: true });
+  }
 });
 
 const savedEmail = readString('reddilert.email');
 if (savedEmail) els.form.elements.email.value = savedEmail;
 
-setView(window.location.hash === '#settings' ? 'settings' : 'alerts');
-loadState();
+els.loginForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  els.loginError.hidden = true;
+  els.loginSubmit.disabled = true;
+  els.loginSubmit.textContent = 'Signing in…';
+  try {
+    await api('/api/login', {
+      method: 'POST',
+      body: { password: els.loginForm.elements.password.value },
+    });
+    els.loginForm.reset();
+    showApp();
+    setView(window.location.hash === '#settings' ? 'settings' : 'alerts');
+    await loadState({ quiet: true });
+  } catch (error) {
+    setLiveText(els.loginError, error.message);
+  } finally {
+    els.loginSubmit.disabled = false;
+    els.loginSubmit.textContent = 'Sign in';
+  }
+});
+
+els.signOutButton.addEventListener('click', async () => {
+  els.signOutButton.disabled = true;
+  try {
+    await api('/api/logout', { method: 'POST' });
+  } catch {
+    // Clearing the screen matters more than the round-trip.
+  } finally {
+    els.signOutButton.disabled = false;
+    ui.subscriptions = [];
+    ui.selectedId = null;
+    ui.loadError = null;
+    ui.matchState = { id: null, status: 'idle', matches: [], error: null };
+    ui.settings = null;
+    ui.settingsLoaded = false;
+    ui.settingsLocked = false;
+    showLogin('Signed out.');
+  }
+});
+
+async function bootstrap() {
+  let info = null;
+  try {
+    info = await api('/api/session');
+  } catch {
+    // The server is unreachable; loadState below surfaces the usual error state.
+  }
+  ui.passwordRequired = Boolean(info?.passwordRequired);
+  if (info?.authenticated || info?.passwordRequired === false) {
+    showApp();
+    setView(window.location.hash === '#settings' ? 'settings' : 'alerts');
+    await loadState();
+    return;
+  }
+  if (info?.passwordRequired) {
+    showLogin();
+    return;
+  }
+  showApp();
+  setView(window.location.hash === '#settings' ? 'settings' : 'alerts');
+  await loadState();
+}
+
+bootstrap();
 setInterval(() => {
-  if (!document.hidden && ui.view === 'alerts' && !ui.settingsLocked) loadState({ quiet: true });
+  if (!document.hidden && ui.authenticated && ui.view === 'alerts' && !ui.settingsLocked) {
+    loadState({ quiet: true });
+  }
 }, 30_000);

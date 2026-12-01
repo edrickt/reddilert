@@ -1415,3 +1415,68 @@ select:focus:not(:focus-visible) {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Sign-in
+   --------------------------------------------------------------------------- */
+
+/* The shell stays hidden until /api/session says who we are. */
+body[data-auth='pending'] .topbar,
+body[data-auth='pending'] #alerts-view,
+body[data-auth='pending'] #settings-view,
+body[data-auth='pending'] #notice-band,
+body[data-auth='pending'] .colophon,
+body[data-auth='out'] .topbar,
+body[data-auth='out'] #alerts-view,
+body[data-auth='out'] #settings-view,
+body[data-auth='out'] #notice-band,
+body[data-auth='out'] .colophon {
+  display: none;
+}
+
+.login-view {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  padding: 24px;
+}
+
+/* An author `display` beats the UA [hidden] rule, so hide it explicitly. */
+.login-view[hidden] {
+  display: none;
+}
+
+.login-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  max-width: 360px;
+  padding: 28px;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+}
+
+.login-title {
+  margin: 0;
+  font-size: 20px;
+  letter-spacing: -0.01em;
+}
+
+.login-copy,
+.login-hint {
+  margin: 0;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.login-hint {
+  font-size: 12px;
+}
+
+.login-card .button {
+  width: 100%;
+  justify-content: center;
+}

@@ -8,7 +8,7 @@
     <title>Reddilert — Reddit keyword alerts</title>
     <link rel="stylesheet" href="/styles.css" />
   </head>
-  <body data-view="alerts">
+  <body data-view="alerts" data-auth="pending">
     <header class="topbar">
       <div class="topbar-inner">
         <div class="topbar-leading">
@@ -31,6 +31,9 @@
           </span>
           <button id="refresh-button" class="button ghost" type="button">
             <span>Refresh</span>
+          </button>
+          <button id="sign-out-button" class="button ghost" type="button" hidden>
+            Sign out
           </button>
         </div>
       </div>
@@ -400,6 +403,29 @@
     <footer class="colophon">
       <span>Checks the newest 100 posts every <span id="interval-label">60</span> seconds.</span>
     </footer>
+
+    <section id="login-view" class="login-view" hidden aria-labelledby="login-title">
+      <form id="login-form" class="login-card" autocomplete="on">
+        <h1 id="login-title" class="login-title">Sign in</h1>
+        <p class="login-copy">Enter the app password to open Reddilert on this device.</p>
+        <label class="field">
+          <span>App password</span>
+          <input
+            name="password"
+            type="password"
+            autocomplete="current-password"
+            required
+            autofocus
+          />
+        </label>
+        <p id="login-error" class="form-error" role="alert" hidden></p>
+        <button id="login-submit" class="button primary" type="submit">Sign in</button>
+        <p class="login-hint">
+          The password is set in <strong>Settings → Access</strong> on the machine running
+          Reddilert. Sessions last twelve hours.
+        </p>
+      </form>
+    </section>
 
     <div id="toast" class="toast" role="status" hidden></div>
     <script src="/app.js" type="module"></script>
