@@ -187,6 +187,13 @@ function absoluteDate(unixSeconds) {
   return unixSeconds ? new Date(unixSeconds * 1000).toLocaleString() : '';
 }
 
+function describeLoadFailure(message) {
+  if (/Authentication required|HTTP 40[13]/i.test(message)) return 'Sign in';
+  if (/HTTP 429|rate-limited/i.test(message)) return 'Rate limited';
+  if (/took too long|Could not reach/i.test(message)) return 'Offline';
+  return 'Error';
+}
+
 function setSync(text, state = 'ok') {
   els.syncText.textContent = text;
   els.syncStatus.classList.toggle('is-error', state === 'error');
@@ -441,8 +448,13 @@ function configureEmptyState() {
     copy = 'Fetching alerts and matches.';
     action = null;
   } else if (ui.loadError) {
-    title = 'Server unavailable.';
-    copy = `Could not load alerts. ${ui.loadError}`;
+    if (/Authentication required|HTTP 40[13]/i.test(ui.loadError)) {
+      title = 'Sign in required.';
+      copy = 'The browser could not sign in. Reload the page and enter the app password.';
+    } else {
+      title = 'Server unavailable.';
+      copy = `Could not load alerts. ${ui.loadError}`;
+    }
     action = 'retry';
     label = 'Try again';
   } else if (ui.subscriptions.length > 0) {
@@ -461,13 +473,12 @@ function configureEmptyState() {
 function updateActionStates(subscription) {
   const isPending = ui.pending?.id === subscription.id;
   const pendingAction = isPending ? ui.pending.action : null;
-  const pendingAnything = Boolean(ui.pending);
 
   els.detailCheck.hidden = !subscription.active;
-  els.detailCheck.disabled = pendingAnything;
+  els.detailCheck.disabled = isPending;
   els.detailCheck.textContent = pendingAction === 'check' ? 'Checking…' : 'Check now';
 
-  els.detailToggle.disabled = pendingAnything;
+  els.detailToggle.disabled = isPending;
   els.detailToggle.textContent =
     pendingAction === 'toggle'
       ? subscription.active
@@ -478,13 +489,13 @@ function updateActionStates(subscription) {
         : 'Resume';
   els.detailToggle.classList.toggle('primary', !subscription.active);
 
-  els.detailTest.disabled = pendingAnything;
+  els.detailTest.disabled = isPending;
   els.detailTest.textContent = pendingAction === 'test' ? 'Sending…' : 'Test email';
 
-  els.detailDelete.disabled = pendingAnything;
+  els.detailDelete.disabled = isPending;
   els.detailDelete.textContent = pendingAction === 'delete' ? 'Deleting…' : 'Delete';
 
-  els.detailView.setAttribute('aria-busy', String(pendingAnything));
+  els.detailView.setAttribute('aria-busy', String(isPending));
 }
 
 function renderDetail() {
@@ -753,7 +764,7 @@ async function loadState({ quiet = false, refreshMatches = false } = {}) {
     if (request !== loadSequence) return;
     ui.loading = false;
     ui.loadError = error.message;
-    setSync('Offline', 'error');
+    setSync(describeLoadFailure(error.message), 'error');
     renderWatchlist();
     renderDetail();
     if (!quiet) showToast(error.message, 'error');
@@ -772,7 +783,13 @@ async function refreshAll() {
 
 async function handleAction(action) {
   const subscription = selectedSubscription();
-  if (!subscription || ui.pending) return;
+  if (!subscription) return;
+  if (ui.pending) {
+    // One action at a time keeps the detail pane honest; say so instead of
+    // leaving an enabled-looking button that silently does nothing.
+    showToast('Wait for the current action to finish.', 'error');
+    return;
+  }
 
   if (action === 'delete') {
     const confirmed = window.confirm(
