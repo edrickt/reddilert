@@ -318,6 +318,50 @@ test('optional password and API token protect the app', async (t) => {
   assert.equal(foreignHost.status, 200);
 });
 
+test('clearing the app password re-enables Host validation without a restart', async (t) => {
+  const { baseUrl, settingsService } = await startApp(
+    t,
+    { APP_PASSWORD: 'hunter2' },
+    {
+      settingsServiceFactory: ({ config, db, mailer }) =>
+        createSettingsService({
+          config,
+          db,
+          mailer,
+          fetcher: { replace() {}, source: 'fixture' },
+          logger: silentLog,
+          bootHost: config.host,
+          bootPort: config.port,
+        }),
+    },
+  );
+
+  settingsService.update({
+    port: 3000,
+    baseUrl: 'http://alert-box.lan:3000',
+    smtpPort: 587,
+    pollTickSeconds: 15,
+    subscriptionIntervalSeconds: 60,
+    pollMaxGapSeconds: 21_600,
+    maxEmailsPerTick: 25,
+    clearAppPassword: true,
+    clearApiToken: true,
+  });
+
+  // With no credentials the server trusts loopback only, which makes the Host
+  // allowlist the sole defence against a rebound hostname pointing at 127.0.0.1.
+  const rebound = await hostRequest(baseUrl, '/api/state', 'evil.example');
+  assert.equal(rebound.status, 403);
+  assert.match(rebound.body.error, /Invalid Host header/);
+
+  // The allowlist must follow the saved Base URL, not the value seen at boot.
+  const savedBaseUrl = await hostRequest(baseUrl, '/api/state', 'alert-box.lan:3000');
+  assert.equal(savedBaseUrl.status, 200);
+
+  const loopback = await request(baseUrl, '/api/state');
+  assert.equal(loopback.status, 200);
+});
+
 test('serves the UI shell with security headers', async (t) => {
   const { baseUrl } = await startApp(t);
   const response = await fetch(`${baseUrl}/`);

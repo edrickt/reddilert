@@ -217,8 +217,6 @@ async function servePublicFile(res, pathname) {
 
 export function createApp({ config, db, poller, mailer, settingsService, logger, redditSource }) {
   const TEST_EMAIL_COOLDOWN_MS = 5_000;
-  const noCredentials = !config.appPassword && !config.apiToken;
-  const allowedHostname = baseUrlHostname(config.baseUrl);
   let lastTestEmailAt = 0;
 
   function reserveTestEmailSlot() {
@@ -389,12 +387,17 @@ export function createApp({ config, db, poller, mailer, settingsService, logger,
     try {
       const authorized = isAuthorized(req, config);
 
-      if (noCredentials) {
+      // Credentials and Base URL can change at runtime through the settings
+      // service, which mutates `config` in place. Read them per request: a
+      // snapshot here would leave the loopback-trust branch below gated on
+      // stale values (a cleared password would silently disable the Host
+      // allowlist until restart).
+      if (!config.appPassword && !config.apiToken) {
         if (!authorized) {
           sendJson(res, 401, { error: 'Authentication required.' });
           return;
         }
-        validateHostHeader(req, allowedHostname);
+        validateHostHeader(req, baseUrlHostname(config.baseUrl));
       }
 
       if (url.pathname === '/healthz') {
