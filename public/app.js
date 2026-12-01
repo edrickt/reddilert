@@ -207,7 +207,10 @@ function markSynced() {
 function setLiveText(node, text, className) {
   if (className !== undefined) node.className = className;
   node.hidden = false;
-  node.textContent = text;
+  // Reassigning textContent mutates the DOM even when the string is identical,
+  // which re-fires a role="alert" announcement. The detail error is re-rendered
+  // on every 30s poll, so an unchanged message must not touch the node.
+  if (node.textContent !== text) node.textContent = text;
 }
 
 function showToast(message, kind = '') {
@@ -1206,6 +1209,11 @@ els.form.addEventListener('submit', async (event) => {
     els.form.elements.email.value = email;
     closeComposer({ restoreFocus: false });
     await loadState({ quiet: true });
+    // Moving focus to the row that was just created keeps keyboard users out of
+    // <body>; renderWatchlist preserves focus on re-renders from here on.
+    els.watchlistBody
+      .querySelector(`.watch-row[data-id="${result.subscription.id}"]`)
+      ?.focus({ preventScroll: true });
     showToast(`Added alert for r/${result.subscription.subreddit}.`, 'success');
   } catch (error) {
     showFormError(error.message);
