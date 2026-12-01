@@ -40,7 +40,7 @@ with an asterisk are also editable in Settings.
 | `HOST` * | `0.0.0.0` | Bind address; `127.0.0.1` for local-only |
 | `BASE_URL` * | `http://localhost:3000` | Public URL used in emails |
 | `DATABASE_PATH` | `./data/reddilert.db` | SQLite file |
-| `APP_PASSWORD` * | empty | HTTP Basic password for the UI/API; empty leaves browser access loopback-only |
+| `APP_PASSWORD` * | empty | Login password for the browser and HTTP Basic for scripts; empty leaves access loopback-only |
 | `API_TOKEN` * | empty | Bearer token for scripted API calls |
 | `REDDIT_SOURCE` * | `auto` | `auto`, `oauth`, `arctic`, `public`, `fixture` |
 | `REDDIT_CLIENT_ID` / `_SECRET` * | empty | OAuth credentials |

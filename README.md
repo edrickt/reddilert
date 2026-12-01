@@ -80,9 +80,10 @@ Open `http://localhost:3000` on the host.
    [Email setup](docs/email-setup.md) for provider steps. Save, then use
    **Test recipient → Send test**. Console mode prints alerts to the terminal.
 3. **Settings → Access:** set an app password before exposing the app on the
-   LAN; see [Security](docs/security.md). Reload and sign in after changing it.
-   Browser access from non-loopback clients is refused until this is set; then
-   open `http://<LAN-IP>:3000` from another device.
+   LAN; see [Security](docs/security.md). Reload and sign in on the app's login
+   screen — sessions last twelve hours. Browser access from non-loopback clients
+   is refused until this is set; then open `http://<LAN-IP>:3000` from another
+   device and sign in there once.
 4. Add your first alert from the Alerts tab.
 
 ## Documentation

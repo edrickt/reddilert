@@ -9,10 +9,19 @@ loopback-only, like the rest of the app.
 
 ## Authentication
 
-If an app password is set in **Settings → Access**, add `-u any:your-password`
-or use the browser's login prompt. If an API token is set, send
-`Authorization: Bearer <token>`. See [Security](security.md) for network
-exposure rules.
+The browser signs in on Reddilert's own login screen, which sets an HttpOnly
+session cookie that lasts twelve hours. Scripted clients do not use that cookie:
+
+- HTTP Basic: `curl -u any:your-password ...` (the username is ignored)
+- Bearer token: `Authorization: Bearer <token>` when `API_TOKEN` is set
+
+`GET /api/session` needs no credentials and returns
+`{ "passwordRequired": true, "authenticated": false }`, which is how the page
+decides whether to show the login screen. `POST /api/login` takes
+`{ "password": "..." }` and sets the session cookie; `POST /api/logout` revokes
+it server-side. Sign-in attempts are throttled per client address.
+
+See [Security](security.md) for network exposure rules.
 
 ## Alerts and status
 

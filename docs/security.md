@@ -30,6 +30,14 @@ to this machine.
 - An API token alone cannot authenticate the browser UI. Set an app password
   alongside it for browser access; the server rejects token-only settings saved
   through the UI.
+- The browser signs in on the app's own login screen. A successful sign-in sets
+  an `HttpOnly`, `SameSite=Strict` session cookie that lasts twelve hours.
+  Sessions are held in memory, so restarting the server signs every device out,
+  and changing the app password revokes all sessions immediately. Failed
+  sign-ins are throttled to ten per client address per five minutes.
+- Scripted clients skip the login screen: HTTP Basic (`-u any:password`) and
+  `Authorization: Bearer <token>` are both still accepted, and neither ever
+  triggers a browser dialog.
 - The app has one shared admin login, not per-user accounts.
 
 ## Stored secrets and file permissions
