@@ -252,7 +252,9 @@ test('optional password and API token protect the app', async (t) => {
 
   const anonymous = await request(baseUrl, '/api/state');
   assert.equal(anonymous.status, 401);
-  assert.match(anonymous.headers.get('www-authenticate'), /Basic/);
+  // The app shows its own login screen; a Basic challenge would replace it with
+  // the browser's native dialog.
+  assert.equal(anonymous.headers.get('www-authenticate'), null);
 
   const wrong = await request(baseUrl, '/api/state', {
     headers: { Authorization: `Basic ${Buffer.from('admin:wrong').toString('base64')}` },
@@ -717,4 +719,147 @@ test('API rejects wrong content types, malformed JSON, and unknown routes', asyn
   const unknown = await request(baseUrl, '/api/nope');
   assert.equal(unknown.status, 404);
   assert.equal(unknown.body.error, 'Not found.');
+});
+
+function cookieFrom(response) {
+  const header = response.headers.get('set-cookie');
+  return header ? header.split(';')[0] : null;
+}
+
+test('the shell and sign-in endpoints are reachable without a session', async (t) => {
+  const { baseUrl } = await startApp(t, { APP_PASSWORD: 'hunter2' });
+
+  const shell = await request(baseUrl, '/');
+  assert.equal(shell.status, 200, 'the login screen has to load before signing in');
+
+  const script = await request(baseUrl, '/app.js');
+  assert.equal(script.status, 200);
+
+  const info = await request(baseUrl, '/api/session');
+  assert.equal(info.status, 200);
+  assert.deepEqual(info.body, { passwordRequired: true, authenticated: false });
+
+  const blocked = await request(baseUrl, '/api/state');
+  assert.equal(blocked.status, 401);
+});
+
+test('signing in sets a session cookie that authorizes the API', async (t) => {
+  const { baseUrl } = await startApp(t, { APP_PASSWORD: 'hunter2' });
+
+  const wrong = await request(baseUrl, '/api/login', {
+    method: 'POST',
+    body: { password: 'nope' },
+  });
+  assert.equal(wrong.status, 401);
+  assert.equal(cookieFrom(wrong), null);
+  assert.match(wrong.body.error, /not correct/);
+
+  const login = await request(baseUrl, '/api/login', {
+    method: 'POST',
+    body: { password: 'hunter2' },
+  });
+  assert.equal(login.status, 200);
+  assert.equal(login.body.ok, true);
+
+  const setCookie = login.headers.get('set-cookie');
+  assert.match(setCookie, /^reddilert_session=/);
+  assert.match(setCookie, /HttpOnly/);
+  assert.match(setCookie, /SameSite=Strict/);
+  assert.match(setCookie, /Max-Age=43200/, 'sessions last twelve hours');
+
+  const cookie = cookieFrom(login);
+  const state = await request(baseUrl, '/api/state', { headers: { Cookie: cookie } });
+  assert.equal(state.status, 200);
+
+  const info = await request(baseUrl, '/api/session', { headers: { Cookie: cookie } });
+  assert.deepEqual(info.body, { passwordRequired: true, authenticated: true });
+
+  const logout = await request(baseUrl, '/api/logout', {
+    method: 'POST',
+    headers: { Cookie: cookie },
+  });
+  assert.equal(logout.status, 200);
+  assert.match(logout.headers.get('set-cookie'), /Max-Age=0/);
+
+  const after = await request(baseUrl, '/api/state', { headers: { Cookie: cookie } });
+  assert.equal(after.status, 401, 'a logged-out token is revoked server-side');
+});
+
+test('a forged or empty session cookie is rejected', async (t) => {
+  const { baseUrl } = await startApp(t, { APP_PASSWORD: 'hunter2' });
+
+  for (const value of ['reddilert_session=', 'reddilert_session=forged']) {
+    const response = await request(baseUrl, '/api/state', { headers: { Cookie: value } });
+    assert.equal(response.status, 401, value);
+  }
+});
+
+test('repeated bad passwords are throttled', async (t) => {
+  const { baseUrl } = await startApp(t, { APP_PASSWORD: 'hunter2' });
+
+  let last = null;
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    last = await request(baseUrl, '/api/login', { method: 'POST', body: { password: 'nope' } });
+    assert.equal(last.status, 401, `attempt ${attempt + 1}`);
+  }
+
+  const throttled = await request(baseUrl, '/api/login', {
+    method: 'POST',
+    body: { password: 'hunter2' },
+  });
+  assert.equal(throttled.status, 429);
+  assert.ok(Number(throttled.headers.get('retry-after')) > 0);
+  assert.equal(cookieFrom(throttled), null, 'the correct password does not bypass the throttle');
+});
+
+test('changing the app password revokes every session', async (t) => {
+  const { baseUrl } = await startApp(
+    t,
+    { APP_PASSWORD: 'hunter2' },
+    {
+      settingsServiceFactory: ({ config, db, mailer }) =>
+        createSettingsService({
+          config,
+          db,
+          mailer,
+          fetcher: { replace() {}, source: 'fixture' },
+          logger: silentLog,
+          bootHost: config.host,
+          bootPort: config.port,
+        }),
+    },
+  );
+
+  const login = await request(baseUrl, '/api/login', {
+    method: 'POST',
+    body: { password: 'hunter2' },
+  });
+  assert.equal(login.status, 200);
+  const cookie = cookieFrom(login);
+  assert.equal((await request(baseUrl, '/api/state', { headers: { Cookie: cookie } })).status, 200);
+
+  const saved = await request(baseUrl, '/api/settings', {
+    method: 'PUT',
+    body: {
+      port: 3000,
+      smtpPort: 587,
+      pollTickSeconds: 15,
+      subscriptionIntervalSeconds: 60,
+      pollMaxGapSeconds: 21_600,
+      maxEmailsPerTick: 25,
+      appPassword: 'brand-new-secret',
+    },
+    headers: { Cookie: cookie },
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.changed.appPassword, true);
+
+  const stale = await request(baseUrl, '/api/state', { headers: { Cookie: cookie } });
+  assert.equal(stale.status, 401, 'the old session is revoked by the password change');
+
+  const newLogin = await request(baseUrl, '/api/login', {
+    method: 'POST',
+    body: { password: 'brand-new-secret' },
+  });
+  assert.equal(newLogin.status, 200);
 });

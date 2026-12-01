@@ -5,6 +5,7 @@ import { isIP } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { normalizeKeywords } from './match.js';
+import { createSessionStore, SESSION_COOKIE } from './session.js';
 
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_FILES = {
@@ -15,6 +16,8 @@ const PUBLIC_FILES = {
 };
 const MAX_SUBSCRIPTIONS = 50;
 const MAX_BODY_BYTES = 32 * 1024;
+const LOGIN_WINDOW_MS = 5 * 60 * 1000;
+const LOGIN_MAX_FAILURES = 10;
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -40,7 +43,45 @@ export function isLoopbackAddress(address) {
   return false;
 }
 
-function isAuthorized(req, config) {
+function parseCookies(header) {
+  const cookies = new Map();
+  if (typeof header !== 'string') return cookies;
+  for (const part of header.split(';')) {
+    const index = part.indexOf('=');
+    if (index === -1) continue;
+    const name = part.slice(0, index).trim();
+    if (!name) continue;
+    const value = part.slice(index + 1).trim();
+    cookies.set(name, value.replace(/^"(.*)"$/, '$1'));
+  }
+  return cookies;
+}
+
+function sessionToken(req) {
+  return parseCookies(req.headers.cookie).get(SESSION_COOKIE) ?? '';
+}
+
+function sessionCookie(value, { maxAgeSeconds, secure }) {
+  const parts = [
+    `${SESSION_COOKIE}=${value}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Strict',
+    `Max-Age=${maxAgeSeconds}`,
+  ];
+  if (secure) parts.push('Secure');
+  return parts.join('; ');
+}
+
+function baseUrlIsSecure(baseUrl) {
+  try {
+    return new URL(baseUrl).protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function isAuthorized(req, config, sessions) {
   if (!config.appPassword && !config.apiToken) {
     return isLoopbackAddress(req.socket?.remoteAddress);
   }
@@ -59,7 +100,8 @@ function isAuthorized(req, config) {
     const password = separator === -1 ? decoded : decoded.slice(separator + 1);
     return safeEqual(password, config.appPassword);
   }
-  return false;
+  // The browser signs in through the app's own form, which sets this cookie.
+  return Boolean(config.appPassword) && sessions.verify(sessionToken(req));
 }
 
 function validateRequestOrigin(req, config) {
@@ -225,9 +267,45 @@ async function servePublicFile(res, pathname) {
   return true;
 }
 
-export function createApp({ config, db, poller, mailer, settingsService, logger, redditSource }) {
+export function createApp({
+  config,
+  db,
+  poller,
+  mailer,
+  settingsService,
+  logger,
+  redditSource,
+  sessions = createSessionStore(),
+}) {
   const TEST_EMAIL_COOLDOWN_MS = 5_000;
   let lastTestEmailAt = 0;
+  const loginFailures = new Map();
+
+  function loginKey(req) {
+    return String(req.socket?.remoteAddress ?? 'unknown');
+  }
+
+  function loginRetryAfter(key) {
+    const entry = loginFailures.get(key);
+    if (!entry) return null;
+    const current = Date.now();
+    if (entry.resetAt <= current) {
+      loginFailures.delete(key);
+      return null;
+    }
+    if (entry.count < LOGIN_MAX_FAILURES) return null;
+    return Math.max(1, Math.ceil((entry.resetAt - current) / 1000));
+  }
+
+  function recordLoginFailure(key) {
+    const current = Date.now();
+    const entry = loginFailures.get(key);
+    if (!entry || entry.resetAt <= current) {
+      loginFailures.set(key, { count: 1, resetAt: current + LOGIN_WINDOW_MS });
+      return;
+    }
+    entry.count += 1;
+  }
 
   function reserveTestEmailSlot() {
     const now = Date.now();
@@ -266,6 +344,9 @@ export function createApp({ config, db, poller, mailer, settingsService, logger,
       const body = await readJson(req);
       try {
         const result = settingsService.update(body);
+        // Changing the password invalidates every browser session, including
+        // this one, so the operator must sign in again with the new password.
+        if (result.changed?.appPassword) sessions.revokeAll();
         sendJson(res, 200, result);
       } catch (error) {
         throw new HttpError(400, error.message);
@@ -395,7 +476,7 @@ export function createApp({ config, db, poller, mailer, settingsService, logger,
     }
 
     try {
-      const authorized = isAuthorized(req, config);
+      const authorized = isAuthorized(req, config, sessions);
 
       // Credentials and Base URL can change at runtime through the settings
       // service, which mutates `config` in place. Read them per request: a
@@ -420,8 +501,68 @@ export function createApp({ config, db, poller, mailer, settingsService, logger,
         return;
       }
 
+      // The sign-in endpoints and the static shell are reachable without a
+      // session; otherwise the login screen could not render. None of them
+      // expose stored data.
+      if (url.pathname === '/api/session' && req.method === 'GET') {
+        sendJson(res, 200, {
+          passwordRequired: Boolean(config.appPassword),
+          authenticated: authorized,
+        });
+        return;
+      }
+
+      if (url.pathname === '/api/login' && req.method === 'POST') {
+        validateRequestOrigin(req, config);
+        if (!config.appPassword) {
+          throw new HttpError(
+            400,
+            'No app password is set yet. Set one on the host machine, then sign in.',
+          );
+        }
+        const key = loginKey(req);
+        const retryAfter = loginRetryAfter(key);
+        if (retryAfter !== null) {
+          res.setHeader('Retry-After', String(retryAfter));
+          throw new HttpError(
+            429,
+            `Too many sign-in attempts. Try again in ${retryAfter} seconds.`,
+          );
+        }
+        const body = await readJson(req);
+        const password = typeof body.password === 'string' ? body.password : '';
+        if (!safeEqual(password, config.appPassword)) {
+          recordLoginFailure(key);
+          throw new HttpError(401, 'That password is not correct.');
+        }
+        loginFailures.delete(key);
+        res.setHeader(
+          'Set-Cookie',
+          sessionCookie(sessions.create(), {
+            maxAgeSeconds: Math.round(sessions.ttlMs / 1000),
+            secure: baseUrlIsSecure(config.baseUrl),
+          }),
+        );
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (url.pathname === '/api/logout' && req.method === 'POST') {
+        validateRequestOrigin(req, config);
+        sessions.revoke(sessionToken(req));
+        res.setHeader(
+          'Set-Cookie',
+          sessionCookie('', { maxAgeSeconds: 0, secure: baseUrlIsSecure(config.baseUrl) }),
+        );
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (req.method === 'GET' && (await servePublicFile(res, url.pathname))) return;
+
       if (!authorized) {
-        if (config.appPassword) res.setHeader('WWW-Authenticate', 'Basic realm="Reddilert"');
+        // Deliberately no WWW-Authenticate header: a Basic challenge would
+        // replace the app's own login screen with the browser dialog.
         sendJson(res, 401, { error: 'Authentication required.' });
         return;
       }
@@ -432,7 +573,6 @@ export function createApp({ config, db, poller, mailer, settingsService, logger,
         return;
       }
 
-      if (req.method === 'GET' && (await servePublicFile(res, url.pathname))) return;
       sendText(res, 404, 'Not found.');
     } catch (error) {
       if (res.headersSent) {
