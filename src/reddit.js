@@ -227,7 +227,7 @@ export function createRedditFetcher(config, log, { now = Date.now } = {}) {
   }
 
   async function getAccessToken() {
-    if (accessToken && Date.now() < accessTokenExpiresAt - 60_000) return accessToken;
+    if (accessToken && now() < accessTokenExpiresAt - 60_000) return accessToken;
     if (tokenPromise) return tokenPromise;
 
     tokenPromise = (async () => {
@@ -250,7 +250,7 @@ export function createRedditFetcher(config, log, { now = Date.now } = {}) {
         );
       }
       accessToken = payload.access_token;
-      accessTokenExpiresAt = Date.now() + Number(payload.expires_in || 3600) * 1000;
+      accessTokenExpiresAt = now() + Number(payload.expires_in || 3600) * 1000;
       log.info('Reddit OAuth token acquired.');
       return accessToken;
     })().finally(() => {

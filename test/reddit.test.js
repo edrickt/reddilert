@@ -198,3 +198,37 @@ test('fixture replay shifts dated posts to the injected fetch time', async (t) =
   assert.equal(posts[1].createdUtc, 1_800_000_000 - 3600);
   assert.equal(posts[2].createdUtc, 0);
 });
+
+test('oauth token refresh follows the injected clock', async (t) => {
+  let clock = 1_800_000_000_000;
+  const fetcher = fetcherFor(
+    {
+      REDDIT_SOURCE: 'oauth',
+      REDDIT_CLIENT_ID: 'id',
+      REDDIT_CLIENT_SECRET: 'secret',
+      REDDIT_MIN_INTERVAL_MS: '0',
+    },
+    { now: () => clock },
+  );
+
+  let tokenRequests = 0;
+  stubFetch(t, async (url) => {
+    if (String(url).includes('/api/v1/access_token')) {
+      tokenRequests += 1;
+      return new Response(
+        JSON.stringify({ access_token: `token-${tokenRequests}`, expires_in: 3600 }),
+        { status: 200 },
+      );
+    }
+    return new Response('{"data":{"children":[]}}', { status: 200 });
+  });
+
+  await fetcher.fetchNewPosts('programming');
+  assert.equal(tokenRequests, 1);
+
+  // The token expires after an hour; a second fetch on the same injected clock
+  // must request a new one rather than trusting the cached value.
+  clock += 2 * 60 * 60 * 1000;
+  await fetcher.fetchNewPosts('programming');
+  assert.equal(tokenRequests, 2);
+});
